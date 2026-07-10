@@ -1,0 +1,24 @@
+# ThreadRunner Rules
+
+This is a Reddit Games with a Hook hackathon project.
+
+Priority:
+1. First screenshot quality
+2. First 10 seconds of gameplay
+3. Clear hook: comments shape tomorrow's run
+4. Avatar mutation after death
+5. Devvit-ready later
+
+Do not:
+- build full backend before gameplay looks good
+- add many systems
+- create empty prototype visuals
+- use debug-looking UI
+- make tiny unreadable obstacles
+- continue if the first screenshot is weak
+
+Every task must end with:
+- exact run command
+- what changed
+- what to screenshot
+- what still looks weak
