@@ -49,8 +49,8 @@ const MAX_SFX_VOICES = 28;
 const MIN_GAIN = 0.0001;
 const DEFAULT_PREFERENCES: AudioPreferences = {
   muted: false,
-  musicVolume: 0.34,
-  sfxVolume: 0.76,
+  musicVolume: 0.45,
+  sfxVolume: 0.8,
 };
 
 function clamp01(value: number): number {
@@ -538,4 +538,3 @@ export class ThreadRunnerAudio {
 
 /** Shared instance for the game. It is inert until `unlock()` is called. */
 export const threadRunnerAudio = new ThreadRunnerAudio();
-

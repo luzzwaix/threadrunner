@@ -2,6 +2,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Float, RoundedBox, Sparkles } from '@react-three/drei'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { threadRunnerAudio, type AudioCue } from './audio/audio'
 import {
   HAZARD_KINDS,
   createDirectorState,
@@ -11,7 +12,7 @@ import {
   type HazardSpawnDescriptor,
   type Lane,
 } from './game/director'
-import { getTodayRunConfig, type DailyRunConfig } from './domain/dailyRun'
+import { getTodayRunConfig } from './domain/dailyRun'
 import {
   MUTATION_CATALOG,
   getMutationById,
@@ -1161,19 +1162,24 @@ function YarnBallHazard({ hazard }: { hazard: Hazard }) {
 }
 
 function LaserSweepHazard({ hazard }: { hazard: Hazard }) {
-  const beamRoot = useRef<THREE.Group>(null)
+  const beamRoots = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
-    if (!beamRoot.current) return
-    const approach = THREE.MathUtils.clamp((hazard.z + 9) / 11.45, 0, 1)
-    beamRoot.current.position.y = hazard.warned ? 0.92 + Math.sin(state.clock.elapsedTime * 14) * 0.025 : 0.08
-    beamRoot.current.scale.y = hazard.warned ? 1 : 0.18
-    beamRoot.current.rotation.z = Math.sin(approach * Math.PI) * 0.035 * (hazard.motion.type === 'laser_sweep' ? hazard.motion.direction : 1)
+    const approach = THREE.MathUtils.clamp((hazard.z + 12) / (PLAYER_Z + 12), 0, 1)
+    const direction = hazard.motion.type === 'laser_sweep' ? hazard.motion.direction : 1
+    const sweep = hazard.warned ? smoothstep((approach - 0.38) / 0.48) : 0
+    beamRoots.current.forEach((beamRoot, index) => {
+      if (!beamRoot) return
+      beamRoot.position.x = THREE.MathUtils.lerp(-0.72 * direction, 0.72 * direction, sweep)
+      beamRoot.position.y = hazard.warned ? 0.04 + Math.sin(state.clock.elapsedTime * 14 + index) * 0.025 : -0.74
+      beamRoot.scale.y = hazard.warned ? 1 : 0.18
+      beamRoot.rotation.z = (sweep - 0.5) * 0.18 * direction
+    })
   })
   return (
     <group>
-      {hazard.blockedLanes.map((lane) => (
+      {hazard.blockedLanes.map((lane, laneIndex) => (
         <group key={lane} position={[LANES[lane], 0, 0]}>
-          <group ref={lane === hazard.blockedLanes[0] ? beamRoot : undefined}>
+          <group ref={(node) => { beamRoots.current[laneIndex] = node }}>
             <mesh position={[0, 0.88, 0]} castShadow>
               <boxGeometry args={[2.05, 0.11, 0.18]} />
               <meshBasicMaterial color="#ff4d6e" toneMapped={false} />
@@ -1207,17 +1213,25 @@ function LaserSweepHazard({ hazard }: { hazard: Hazard }) {
 
 function ReplyWallHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
+  const panels = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
     if (!root.current) return
     root.current.rotation.z = hazard.warned ? Math.sin(state.clock.elapsedTime * 13) * 0.022 : 0
-    root.current.children.forEach((child, index) => {
-      child.position.y = 1.28 + (hazard.warned ? Math.sin(state.clock.elapsedTime * 7 + index) * 0.05 : 0)
+    const approach = THREE.MathUtils.clamp((hazard.z + 13) / (PLAYER_Z + 13), 0, 1)
+    const openingLane = hazard.motion.type === 'reply_wall_open' ? hazard.motion.openingLane : hazard.safeLanes[0]
+    const unlock = hazard.warned ? smoothstep((approach - 0.08) / 0.46) : 0
+    panels.current.forEach((panel, index) => {
+      if (!panel) return
+      const lane = hazard.blockedLanes[index]
+      panel.position.x = THREE.MathUtils.lerp(LANES[openingLane], LANES[lane], unlock)
+      panel.position.y = 1.28 + (hazard.warned ? Math.sin(state.clock.elapsedTime * 7 + index) * 0.05 : 0)
+      panel.rotation.z = (1 - unlock) * (index ? 0.12 : -0.12)
     })
   })
   return (
     <group ref={root}>
       {hazard.blockedLanes.map((lane, index) => (
-        <group key={lane} position={[LANES[lane], 1.28, 0]}>
+        <group key={lane} ref={(node) => { panels.current[index] = node }} position={[LANES[lane], 1.28, 0]}>
           <RoundedBox args={[1.84, 2.52, 0.5]} radius={0.17} smoothness={3} castShadow>
             <meshStandardMaterial color="#681b35" emissive="#571026" emissiveIntensity={0.74} metalness={0.18} roughness={0.5} />
           </RoundedBox>
@@ -1269,15 +1283,24 @@ function ArgumentBurstHazard({ hazard }: { hazard: Hazard }) {
 
 function ThreadSplitHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
+  const blocks = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
     if (!root.current) return
-    const split = hazard.warned ? 1 + Math.sin(state.clock.elapsedTime * 8) * 0.035 : 0.65
-    root.current.scale.x = split
+    const approach = THREE.MathUtils.clamp((hazard.z + 13) / (PLAYER_Z + 13), 0, 1)
+    const splitProgress = hazard.warned ? smoothstep((approach - 0.14) / 0.46) : 0
+    const sourceLane = hazard.motion.type === 'thread_split' ? hazard.motion.openingLane : 1
+    blocks.current.forEach((block, index) => {
+      if (!block) return
+      const lane = hazard.blockedLanes[index]
+      block.position.x = THREE.MathUtils.lerp(LANES[sourceLane], LANES[lane], splitProgress)
+      block.rotation.z = (index ? 0.1 : -0.1) * splitProgress
+      block.scale.setScalar(0.72 + splitProgress * 0.28 + Math.sin(state.clock.elapsedTime * 8 + index) * 0.018)
+    })
   })
   return (
     <group ref={root}>
       {hazard.blockedLanes.map((lane, index) => (
-        <group key={lane} position={[LANES[lane], 1.02, 0]} rotation={[0, 0, lane < 1 ? -0.1 : 0.1]}>
+        <group key={lane} ref={(node) => { blocks.current[index] = node }} position={[LANES[lane], 1.02, 0]}>
           <RoundedBox args={[1.76, 1.92, 0.56]} radius={0.13} smoothness={3} castShadow>
             <meshStandardMaterial color={index % 2 ? '#7d1835' : '#93203e'} emissive="#5f102c" emissiveIntensity={0.8} roughness={0.48} />
           </RoundedBox>
@@ -1301,14 +1324,19 @@ function WatchingEyeHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
   const ring = useRef<THREE.Mesh>(null)
   const orbit = useRef<THREE.Group>(null)
+  const attackZone = useRef<THREE.Group>(null)
   useFrame((state) => {
-    if (!root.current || !ring.current || !orbit.current) return
+    if (!root.current || !ring.current || !orbit.current || !attackZone.current) return
     root.current.position.x = LANES[hazard.primaryLane]
     root.current.position.y = 1.28 + Math.sin(state.clock.elapsedTime * 2.8) * 0.12
+    const approach = THREE.MathUtils.clamp((hazard.z + 12) / (PLAYER_Z + 12), 0, 1)
+    const fire = hazard.warned ? smoothstep((approach - 0.48) / 0.34) : 0
     const pulse = 1 + Math.sin(state.clock.elapsedTime * (hazard.warned ? 9 : 4.4)) * (hazard.warned ? 0.13 : 0.06)
     ring.current.rotation.z = state.clock.elapsedTime * 0.55
     ring.current.scale.setScalar(pulse)
     orbit.current.rotation.z = -state.clock.elapsedTime * 0.92
+    attackZone.current.visible = fire > 0.02
+    attackZone.current.scale.set(0.72 + fire * 0.28, Math.max(0.02, fire), 0.72 + fire * 0.28)
   })
   return (
     <group ref={root}>
@@ -1335,6 +1363,16 @@ function WatchingEyeHazard({ hazard }: { hazard: Hazard }) {
             </mesh>
           )
         })}
+      </group>
+      <group ref={attackZone} position={[0, -0.72, 0.04]}>
+        <mesh>
+          <cylinderGeometry args={[0.18, 0.62, 1.45, 12, 1, true]} />
+          <meshBasicMaterial color="#b860ff" transparent opacity={0.34} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, -0.73, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.42, 0.72, 24]} />
+          <meshBasicMaterial color="#c86fff" transparent opacity={0.72} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
       </group>
     </group>
   )
@@ -1379,10 +1417,23 @@ function GravityDistortionHazard({ hazard }: { hazard: Hazard }) {
 function OrbitingShardsHazard({ hazard }: { hazard: Hazard }) {
   const roots = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
+    const approach = THREE.MathUtils.clamp((hazard.z + 13) / (PLAYER_Z + 13), 0, 1)
+    const align = hazard.warned ? smoothstep((approach - 0.28) / 0.44) : 0
     roots.current.forEach((root, index) => {
       if (!root) return
-      root.rotation.z = state.clock.elapsedTime * (index % 2 ? -1.05 : 1.05)
+      const direction = index % 2 ? -1 : 1
+      root.rotation.z = state.clock.elapsedTime * direction * 1.05 * (1 - align)
       root.position.y = 1.12 + Math.sin(state.clock.elapsedTime * 3.2 + index) * 0.1
+      const lane = hazard.blockedLanes[index]
+      const openingLane = hazard.motion.type === 'orbiting_shards' ? hazard.motion.openingLane : hazard.safeLanes[0]
+      const openingAngle = openingLane > lane ? 0 : Math.PI
+      root.children.slice(1, 7).forEach((child, shardIndex) => {
+        const angle = (shardIndex / 6) * Math.PI * 2
+        const towardOpening = Math.max(0, Math.cos(angle - openingAngle))
+        const radius = 0.82 + align * towardOpening * 0.48
+        child.position.set(Math.cos(angle) * radius, Math.sin(angle) * radius, 0.08)
+        child.rotation.z = angle + align * direction * 0.32
+      })
     })
   })
   return (
@@ -1653,6 +1704,7 @@ function GameScene({
   const accumulator = useRef(0)
   useFrame((_, dt) => {
     if (active) updateModel(model, dt)
+    if (!active) return
     accumulator.current += dt
     if (accumulator.current > 0.08 || (active && model.mode !== 'running')) {
       accumulator.current = 0
@@ -1679,7 +1731,7 @@ function GameScene({
       <PlayerGuide model={model} />
       <Runner model={model} presentation={presentation} />
       <ImpactEffects model={model} />
-      <Sparkles count={44} scale={[10, 7, 65]} position={[0, 2.8, -28]} size={1.8} speed={0.25} color="#776cff" opacity={0.45} />
+      {presentation === 'run' && <Sparkles count={18} scale={[9, 5, 58]} position={[0, 2.6, -30]} size={1.25} speed={0.18} color="#6adff5" opacity={0.3} />}
     </>
   )
 }
@@ -1696,6 +1748,34 @@ const HAZARD_LABELS: Record<HazardKind, string> = {
   watching_eye: 'Watching Eye',
   gravity_distortion: 'Gravity Distortion',
   orbiting_shards: 'Orbiting Shards',
+}
+
+function audioCueForEvent(event: GameEvent): AudioCue | null {
+  switch (event.kind) {
+    case 'pickup': return 'echo'
+    case 'combo': return 'combo'
+    case 'near_miss': return 'near_miss'
+    case 'shield_on':
+    case 'shield_break': return 'shield'
+    case 'landing': return 'land'
+    case 'milestone': return 'combo'
+    case 'collision': return 'collision'
+    case 'death': return 'death'
+    case 'restart': return 'restart'
+    case 'hazard_warning':
+      if (event.hazardKind === 'laser_sweep') return 'laser_warn'
+      if (event.hazardKind === 'yarn_ball' || event.hazardKind === 'cat_pounce') return 'cat_warn'
+      if (event.hazardKind === 'reply_wall') return 'reply_impact'
+      if (event.hazardKind === 'argument_burst' || event.hazardKind === 'thread_split') return 'drama_burst'
+      return 'alien_pulse'
+    case 'hazard_action':
+      if (event.hazardKind === 'cat_pounce' || event.hazardKind === 'yarn_ball') return 'cat_pounce'
+      if (event.hazardKind === 'laser_sweep') return 'laser_warn'
+      if (event.hazardKind === 'reply_wall') return 'reply_impact'
+      if (event.hazardKind === 'argument_burst' || event.hazardKind === 'thread_split') return 'drama_burst'
+      return 'alien_pulse'
+    default: return null
+  }
 }
 
 function chooseMutationOverride(profile: ThreadRunnerProfileV1, model: GameModel): MutationId | undefined {
@@ -1737,8 +1817,13 @@ function App() {
   const [revealedMutation, setRevealedMutation] = useState<MutationMemory | null>(null)
   const [communityResults, setCommunityResults] = useState<CommunityResults | null>(null)
   const [platformUser, setPlatformUser] = useState<PlatformUser | null>(null)
+  const [communityStatus, setCommunityStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [sceneReady, setSceneReady] = useState(false)
+  const [muted, setMuted] = useState(() => threadRunnerAudio.getPreferences().muted)
   const communityReturnView = useRef<AppView>('today')
+  const memoryReturnView = useRef<'today' | 'reveal'>('today')
   const finalizedDeathEvent = useRef(0)
+  const consumedAudioEvent = useRef(0)
   const [hud, setHud] = useState({
     echo: 0,
     echoGain: 1,
@@ -1767,11 +1852,36 @@ function App() {
       if (!active) return
       setPlatformUser(user)
       setCommunityResults(results)
+      setCommunityStatus('ready')
     }).catch(() => {
-      if (active) setCommunityResults(null)
+      if (active) {
+        setCommunityResults(null)
+        setCommunityStatus('unavailable')
+      }
     })
     return () => { active = false }
   }, [dailyConfig.date])
+
+  useEffect(() => {
+    threadRunnerAudio.startMusic()
+    const removeGestureUnlock = threadRunnerAudio.installGestureUnlock(window)
+    const preferences = threadRunnerAudio.getPreferences()
+    const storedProfile = profileRef.current
+    if (
+      storedProfile.audio.muted !== preferences.muted
+      || storedProfile.audio.musicVolume !== preferences.musicVolume
+      || storedProfile.audio.sfxVolume !== preferences.sfxVolume
+    ) {
+      const synchronizedProfile = { ...storedProfile, audio: { ...preferences }, updatedAt: new Date().toISOString() }
+      profileRef.current = synchronizedProfile
+      setProfile(synchronizedProfile)
+      saveProfile(synchronizedProfile)
+    }
+    return () => {
+      removeGestureUnlock()
+      threadRunnerAudio.stopMusic()
+    }
+  }, [])
   const touchStart = useRef<[number, number] | null>(null)
   const publish = useCallback(() => {
     setHud({
@@ -1793,6 +1903,24 @@ function App() {
       deathCause: model.deathCause,
     })
   }, [model])
+
+  const playInputCue = useCallback((cue: AudioCue) => {
+    if (threadRunnerAudio.play(cue)) return
+    void threadRunnerAudio.unlock().then((ready) => {
+      if (ready) threadRunnerAudio.play(cue)
+    })
+  }, [])
+
+  const playButtonCue = useCallback(() => playInputCue('button'), [playInputCue])
+
+  useEffect(() => {
+    for (const event of model.events) {
+      if (event.id <= consumedAudioEvent.current) continue
+      consumedAudioEvent.current = event.id
+      const cue = audioCueForEvent(event)
+      if (cue) threadRunnerAudio.play(cue, event.value ? Math.min(1.25, 0.8 + event.value * 0.1) : 1)
+    }
+  }, [hud, model])
 
   useEffect(() => {
     if (hud.mode !== 'dead' || !model.deathCause) return
@@ -1826,22 +1954,26 @@ function App() {
     model.mutationIds = result.profile.mutations.map((entry) => entry.id)
     model.mutation = model.mutationIds.length
     model.mutationPulse = 1
+    if (result.mutationUnlocked) threadRunnerAudio.play('mutation')
     setAppView('reveal')
   }, [dailyConfig, hud.mode, model])
 
   const moveLane = useCallback((dir: number) => {
-    if (model.mode !== 'running') return
+    if (appView !== 'playing' || model.mode !== 'running') return
     const nextLane = THREE.MathUtils.clamp(model.lane + dir, 0, 2)
     if (nextLane === model.lane) return
     model.lane = nextLane
     model.targetX = LANES[model.lane]
     model.switchPulse = 1
     model.switchDirection = Math.sign(dir)
-  }, [model])
+    playInputCue('lane')
+  }, [appView, model, playInputCue])
 
   const jump = useCallback(() => {
-    if (model.mode === 'running') model.jumpBuffer = 0.12
-  }, [model])
+    if (appView !== 'playing' || model.mode !== 'running') return
+    model.jumpBuffer = 0.12
+    playInputCue('jump')
+  }, [appView, model, playInputCue])
 
   const doRestart = useCallback(() => {
     beginRestart(model)
@@ -1851,6 +1983,7 @@ function App() {
   }, [model, publish])
 
   const startRun = useCallback(() => {
+    playButtonCue()
     if (model.mode === 'dead') beginRestart(model)
     else if (model.distance > 0 || model.mode === 'restarting') restart(model)
     if (!profileRef.current.seenOnboarding) {
@@ -1862,11 +1995,41 @@ function App() {
     setRevealedMutation(null)
     setAppView('playing')
     publish()
-  }, [model, publish])
+  }, [model, playButtonCue, publish])
 
   const openCommunity = useCallback((returnView: AppView) => {
+    playButtonCue()
     communityReturnView.current = returnView
     setAppView('community')
+  }, [playButtonCue])
+
+  const openMemory = useCallback((returnView: 'today' | 'reveal') => {
+    playButtonCue()
+    memoryReturnView.current = returnView
+    setAppView('memory')
+  }, [playButtonCue])
+
+  const returnFromMemory = useCallback(() => {
+    playButtonCue()
+    setAppView(memoryReturnView.current)
+  }, [playButtonCue])
+
+  const toggleAudio = useCallback(() => {
+    const nextMuted = threadRunnerAudio.toggleMuted()
+    setMuted(nextMuted)
+    const preferences = threadRunnerAudio.getPreferences()
+    const synchronizedProfile = { ...profileRef.current, audio: { ...preferences }, updatedAt: new Date().toISOString() }
+    profileRef.current = synchronizedProfile
+    setProfile(synchronizedProfile)
+    saveProfile(synchronizedProfile)
+    if (!nextMuted) {
+      void threadRunnerAudio.unlock().then((ready) => {
+        if (ready) {
+          threadRunnerAudio.startMusic()
+          threadRunnerAudio.play('button')
+        }
+      })
+    }
   }, [])
 
   useEffect(() => {
@@ -1902,6 +2065,10 @@ function App() {
 
   useEffect(() => {
     window.advanceTime = (ms: number) => {
+      if (appView !== 'playing') {
+        publish()
+        return
+      }
       const frames = Math.max(1, Math.round(ms / (1000 / 60)))
       for (let i = 0; i < frames; i += 1) updateModel(model, 1 / 60)
       publish()
@@ -1939,6 +2106,8 @@ function App() {
       visiblePickups: model.pickups.filter((p) => p.active && p.z > -25 && p.z < 7).map((p) => ({ kind: p.kind, lane: p.lane, z: Number(p.z.toFixed(1)) })),
       recentEvents: model.events.slice(-8),
       dailyConfig,
+      community: { status: communityStatus, acceptedCommands: communityResults?.votes.total ?? null, voices: communityResults?.votes.uniqueVoters ?? null },
+      audio: { muted, unlocked: threadRunnerAudio.unlocked, musicRequested: threadRunnerAudio.musicRequested },
       revealedMutation,
       profile: {
         bestScore: profile.bestScore,
@@ -1950,12 +2119,20 @@ function App() {
       },
       controls: 'Left/Right or A/D switch lanes; Space/Up/W jumps; R/Enter restarts after death; F toggles fullscreen.',
     })
-  }, [appView, dailyConfig, model, profile, publish, revealedMutation])
+  }, [appView, communityResults, communityStatus, dailyConfig, model, muted, profile, publish, revealedMutation])
 
   const onTouchEnd = (event: React.TouchEvent) => {
+    if (appView !== 'playing') {
+      touchStart.current = null
+      return
+    }
     const start = touchStart.current
     if (!start) return
     const end = event.changedTouches[0]
+    if (!end) {
+      touchStart.current = null
+      return
+    }
     const dx = end.clientX - start[0]
     const dy = end.clientY - start[1]
     if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 30) moveLane(dx > 0 ? 1 : -1)
@@ -1965,18 +2142,26 @@ function App() {
 
   const revealedDefinition = revealedMutation ? getMutationById(revealedMutation.id) : null
   const latestRun = profile.runHistory[0]
+  const pixelRatioCap = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1.4 : 1.65
 
   return (
     <main
       className="game-shell"
-      onTouchStart={(event) => { touchStart.current = [event.touches[0].clientX, event.touches[0].clientY] }}
+      data-view={appView}
+      onTouchStart={(event) => {
+        if (appView !== 'playing' || !event.touches[0]) return
+        touchStart.current = [event.touches[0].clientX, event.touches[0].clientY]
+      }}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={() => { touchStart.current = null }}
     >
       <Canvas
         shadows
-        dpr={[1, 1.7]}
+        dpr={[1, pixelRatioCap]}
         camera={{ position: [0, 3.72, 9.45], fov: 56, near: 0.1, far: 150 }}
         gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.12 }}
+        fallback={<div className="webgl-fallback"><strong>THE THREAD COULD NOT OPEN</strong><span>WebGL is required to enter today's run.</span></div>}
+        onCreated={() => setSceneReady(true)}
       >
         <GameScene
           model={model}
@@ -1989,6 +2174,17 @@ function App() {
       <div className="vignette" />
       <div className={`impact-flash ${model.flash > 0 ? 'is-active' : ''}`} />
       <div className={`restart-flash ${hud.mode === 'restarting' ? 'is-active' : ''}`} />
+      {!sceneReady && <div className="loading-curtain"><span className="loading-mark">TR</span><strong>WEAVING TODAY'S THREAD</strong><i /></div>}
+
+      <button
+        type="button"
+        className={`audio-toggle ${muted ? 'is-muted' : ''}`}
+        aria-label={muted ? 'Unmute ThreadRunner audio' : 'Mute ThreadRunner audio'}
+        aria-pressed={muted}
+        onClick={toggleAudio}
+      >
+        <i /> {muted ? 'SOUND OFF' : 'SOUND ON'}
+      </button>
 
       {appView === 'today' && (
         <section className="today-screen" data-testid="today-screen">
@@ -2020,15 +2216,15 @@ function App() {
 
             <div className="today-actions">
               <button id="start-run" data-testid="start-run" type="button" className="primary-action today-play" onClick={startRun}>ENTER THE THREAD <span>↵</span></button>
-              <button type="button" className="text-action" onClick={() => setAppView('memory')}>AVATAR MEMORY {String(profile.mutations.length).padStart(2, '0')}</button>
+              <button type="button" className="text-action" onClick={() => openMemory('today')}>AVATAR MEMORY {String(profile.mutations.length).padStart(2, '0')}</button>
               <button type="button" className="text-action" onClick={() => openCommunity('today')}>COMMUNITY RESULTS</button>
             </div>
           </div>
 
           <div className="community-hook">
             <span>SHAPED BY YESTERDAY'S COMMENTS</span>
-            <code>!curse cats</code><code>!trap drama</code><code>!mutate alien</code>
-            <small>{communityResults?.votes.total ?? 10} VALID COMMANDS // {communityResults?.votes.uniqueVoters ?? 7} VOICES</small>
+            <code>!curse cats</code><code>!trap drama</code><code>!bless wholesome</code><code>!mutate alien</code>
+            <small>{communityStatus === 'ready' ? `${communityResults?.votes.total ?? 0} VALID COMMANDS // ${communityResults?.votes.uniqueVoters ?? 0} VOICES` : communityStatus === 'loading' ? 'COUNTING YESTERDAY\'S COMMANDS' : 'LOCAL COMMUNITY DATA UNAVAILABLE'}</small>
           </div>
         </section>
       )}
@@ -2037,23 +2233,25 @@ function App() {
         <section className="community-screen" data-testid="community-screen">
           <header className="memory-header">
             <div className="brand-lockup"><span className="brand-mark">TR</span><div><div className="eyebrow">COMMUNITY INFLUENCE</div><div className="brand">RESULTS</div></div></div>
-            <button type="button" className="text-action" onClick={() => setAppView(communityReturnView.current)}>BACK</button>
+            <button type="button" className="text-action" onClick={() => { playButtonCue(); setAppView(communityReturnView.current) }}>BACK</button>
           </header>
           <div className="community-intro">
-            <div className="eyebrow">YESTERDAY SPOKE // THE TUNNEL LISTENED</div>
-            <h1>Comments become<br />tomorrow's danger.</h1>
-            <p>Only strict, supported commands count. One person, one latest vote per category. The same result always creates the same daily seed.</p>
+            <div className="eyebrow">YESTERDAY SPOKE // TODAY'S TUNNEL LISTENED</div>
+            <h1>Yesterday's comments<br />became today's danger.</h1>
+            <p>Only strict, supported commands count. One person, one latest vote per category. Tomorrow the community shapes a new run.</p>
           </div>
           <div className="vote-ledger">
             <div className="eyebrow">WINNING COMMANDS</div>
-            <div><code>!curse cats</code><span>{communityResults?.votes.curse.cats ?? 3} VOTES</span><strong>CAT HAZARDS</strong></div>
-            <div><code>!trap drama</code><span>{communityResults?.votes.trap.drama ?? 4} VOTES</span><strong>REPLY TRAPS</strong></div>
-            <div><code>!mutate alien</code><span>{communityResults?.votes.mutate.alien ?? 3} VOTES</span><strong>ALIEN SCARS</strong></div>
+            <div><code>!curse cats</code><span>{communityResults ? communityResults.votes.curse.cats : '—'} VOTES</span><strong>CAT HAZARDS</strong></div>
+            <div><code>!trap drama</code><span>{communityResults ? communityResults.votes.trap.drama : '—'} VOTES</span><strong>REPLY TRAPS</strong></div>
+            <div><code>!bless wholesome</code><span>{communityResults ? communityResults.votes.bless.wholesome : '—'} VOTES</span><strong>RARE HALO</strong></div>
+            <div><code>!mutate alien</code><span>{communityResults ? communityResults.votes.mutate.alien : '—'} VOTES</span><strong>ALIEN SCARS</strong></div>
           </div>
           <aside className="tomorrow-preview">
-            <div className="eyebrow">TOMORROW // {communityResults ? formatRunDate(communityResults.tomorrow.date) : 'CALCULATING'}</div>
+            <div className="eyebrow">TODAY'S RESULT // {communityResults ? formatRunDate(communityResults.tomorrow.date) : 'CALCULATING'}</div>
             <h2>Cats<br />Drama<br />Alien</h2>
-            <p>{communityResults?.votes.total ?? 10} accepted commands from {communityResults?.votes.uniqueVoters ?? 7} community voices.</p>
+            <p>{communityStatus === 'ready' ? `${communityResults?.votes.total ?? 0} accepted commands from ${communityResults?.votes.uniqueVoters ?? 0} community voices.` : communityStatus === 'loading' ? 'Counting the latest valid command in each category.' : 'The local runner remains playable; community results will return when the adapter responds.'}</p>
+            <div className="blessing-line">BLESSING <span>WHOLESOME // RARE HALO</span></div>
             <div className="seed-line">DAILY SEED <span>{communityResults?.tomorrow.seed.slice(-8).toUpperCase() ?? 'PENDING'}</span></div>
             <button type="button" className="primary-action" onClick={startRun}>PLAY TODAY</button>
           </aside>
@@ -2066,7 +2264,7 @@ function App() {
         <div className="brand-lockup">
           <span className="brand-mark">TR</span>
           <div>
-            <div className="eyebrow">DAILY RUN // 0710</div>
+            <div className="eyebrow">DAILY RUN // {formatRunDate(dailyConfig.date)}</div>
             <div className="brand">THREADRUNNER</div>
           </div>
         </div>
@@ -2119,6 +2317,14 @@ function App() {
       {hud.mutation > 0 && hud.mode === 'running' && (
         <div className="mutation-tag"><i className="mutation-eye-icon" /> MUTATION {String(hud.mutation).padStart(2, '0')} ACTIVE</div>
       )}
+
+      {hud.mode === 'running' && (
+        <nav className="touch-controls" aria-label="Runner controls" onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
+          <button type="button" aria-label="Move left" onPointerDown={() => moveLane(-1)}><span>←</span><small>LEFT</small></button>
+          <button type="button" className="jump-control" aria-label="Jump" onPointerDown={jump}><span>↑</span><small>JUMP</small></button>
+          <button type="button" aria-label="Move right" onPointerDown={() => moveLane(1)}><span>→</span><small>RIGHT</small></button>
+        </nav>
+      )}
         </>
       )}
 
@@ -2126,14 +2332,6 @@ function App() {
         <section className="death-overlay death-moment">
           <div className="death-kicker">{hud.deathCause ? hud.deathCause.replaceAll('_', ' ').toUpperCase() : 'THREAD BROKEN'}</div>
           <h1>THE RUN<br />REMEMBERS.</h1>
-        </section>
-      )}
-
-      {false && (
-        <section className={`death-overlay aftermath ${hud.mode === 'restarting' ? 'is-restarting' : ''}`}>
-          <div className="death-kicker mutation-kicker"><i className="mutation-eye-icon" /> MUTATION RECORDED</div>
-          <p>Alien residue fused to your runner. Mutation {String(hud.mutation).padStart(2, '0')} is permanent.</p>
-          {hud.mode === 'dead' && <button onClick={doRestart}>RUN IT BACK <span>↵</span></button>}
         </section>
       )}
 
@@ -2150,7 +2348,7 @@ function App() {
             <p>{revealedDefinition?.description ?? 'This failure is already written into your silhouette. The history still remains.'}</p>
             <div className="reveal-index">{String(profile.mutations.length).padStart(2, '0')} / {String(MUTATION_CATALOG.length).padStart(2, '0')} MEMORIES VISIBLE</div>
             <div className="reveal-actions">
-              <button type="button" className="secondary-action" onClick={() => setAppView('memory')}>INSPECT AVATAR</button>
+              <button type="button" className="secondary-action" onClick={() => openMemory('reveal')}>INSPECT AVATAR</button>
               <button type="button" className="primary-action" onClick={doRestart}>RUN AGAIN <span>↵</span></button>
             </div>
           </div>
@@ -2165,7 +2363,7 @@ function App() {
               <div><div className="eyebrow">AVATAR // PERMANENT RECORD</div><div className="brand">MEMORY</div></div>
             </div>
             <div className="memory-actions">
-              <button type="button" className="text-action" onClick={() => setAppView('reveal')}>BACK TO RESULT</button>
+              <button type="button" className="text-action" onClick={returnFromMemory}>{memoryReturnView.current === 'today' ? 'BACK TO TODAY' : 'BACK TO RESULT'}</button>
               <button type="button" className="primary-action compact" onClick={doRestart}>RUN AGAIN</button>
             </div>
           </header>
@@ -2208,7 +2406,7 @@ function App() {
               ))}
               {profile.runHistory.length === 0 && <p>No deaths recorded yet.</p>}
             </div>
-            {latestRun && <p className="memory-caption">Today: {latestRun.config.curse} + {latestRun.config.trap} + {latestRun.config.mutation}. Shaped by the thread; carried by you.</p>}
+            {latestRun && <p className="memory-caption">Today: {latestRun.config.curse} + {latestRun.config.trap} + {latestRun.config.mutation}. {latestRun.config.blessing} blessing active. Shaped by the thread; carried by you.</p>}
           </div>
         </section>
       )}
