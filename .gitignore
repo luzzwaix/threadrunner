@@ -2,5 +2,30 @@ node_modules/
 dist/
 test-artifacts/
 tmp/
+.serena/
+
+# Environment files and local secrets
+.env
+.env.*
+!.env.example
+secrets/
+secrets.*
+*.pem
+*.key
+
+# Logs and test output
 *.log
+coverage/
+.nyc_output/
+
+# Tool and build caches
+.cache/
+.vite/
+.eslintcache
+*.cache
 *.tsbuildinfo
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+desktop.ini

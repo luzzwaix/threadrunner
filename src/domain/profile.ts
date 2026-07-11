@@ -1,0 +1,261 @@
+import type { DailyRunConfig } from './dailyRun'
+import {
+  MUTATION_CATALOG,
+  getMutationById,
+  getUnlockForDeathCause,
+  isMutationId,
+  normalizeDeathCause,
+  type MutationId,
+} from './mutations'
+
+export const PROFILE_VERSION = 1 as const
+export const PROFILE_STORAGE_KEY = 'threadrunner.profile.v1'
+export const LEGACY_PROFILE_STORAGE_KEY = 'threadrunner_profile'
+export const LEGACY_MUTATION_STORAGE_KEY = 'threadrunner_mutation'
+export const MAX_RUN_HISTORY = 50
+
+export interface ProfileStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem?(key: string): void
+}
+
+export interface MutationMemory {
+  id: MutationId
+  unlockedAt: string
+  runDate: string
+  deathCause: string
+  runId: string
+}
+
+export interface RunMemory {
+  id: string
+  date: string
+  score: number
+  echo: number
+  deathCause: string
+  config: DailyRunConfig
+  mutationUnlocked: MutationId | null
+  completedAt: string
+}
+
+export interface AudioPreferences {
+  muted: boolean
+  musicVolume: number
+  sfxVolume: number
+}
+
+export interface ThreadRunnerProfileV1 {
+  version: typeof PROFILE_VERSION
+  bestScore: number
+  totalRuns: number
+  totalEcho: number
+  currentStreak: number
+  lastRunDate: string | null
+  seenOnboarding: boolean
+  mutations: MutationMemory[]
+  runHistory: RunMemory[]
+  audio: AudioPreferences
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CompletedRunInput {
+  id?: string
+  date: string
+  score: number
+  echo: number
+  deathCause: string
+  config: DailyRunConfig
+  completedAt?: string
+  mutationOverride?: MutationId
+}
+
+export interface CompletedRunResult {
+  profile: ThreadRunnerProfileV1
+  mutationUnlocked: MutationMemory | null
+}
+
+interface MigrationOptions {
+  now?: Date
+  legacyMutationCount?: number
+}
+
+function clamp01(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback
+}
+
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
+}
+
+function parseUnknown(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try { return JSON.parse(value) as unknown } catch { return {} }
+}
+
+function isoDate(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : fallback
+}
+
+function isoTime(value: unknown, fallback: string): string {
+  if (typeof value !== 'string' || Number.isNaN(new Date(value).valueOf())) return fallback
+  return new Date(value).toISOString()
+}
+
+export function createDefaultProfile(now: Date = new Date()): ThreadRunnerProfileV1 {
+  const timestamp = now.toISOString()
+  return {
+    version: PROFILE_VERSION,
+    bestScore: 0,
+    totalRuns: 0,
+    totalEcho: 0,
+    currentStreak: 0,
+    lastRunDate: null,
+    seenOnboarding: false,
+    mutations: [],
+    runHistory: [],
+    audio: { muted: false, musicVolume: 0.45, sfxVolume: 0.8 },
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }
+}
+
+export function migrateProfile(input: unknown, options: MigrationOptions = {}): ThreadRunnerProfileV1 {
+  const now = options.now ?? new Date()
+  const timestamp = now.toISOString()
+  const today = timestamp.slice(0, 10)
+  const source = record(parseUnknown(input))
+  const fallback = createDefaultProfile(now)
+  const seenMutations = new Set<MutationId>()
+  const mutations: MutationMemory[] = []
+
+  if (Array.isArray(source.mutations)) {
+    for (const candidate of source.mutations) {
+      const item = record(candidate)
+      if (!isMutationId(item.id) || seenMutations.has(item.id)) continue
+      seenMutations.add(item.id)
+      mutations.push({
+        id: item.id,
+        unlockedAt: isoTime(item.unlockedAt, timestamp),
+        runDate: isoDate(item.runDate, today),
+        deathCause: normalizeDeathCause(typeof item.deathCause === 'string' ? item.deathCause : 'legacy-run'),
+        runId: typeof item.runId === 'string' ? item.runId : `migrated-${item.id}`,
+      })
+    }
+  }
+
+  const legacyCount = Math.max(
+    count(options.legacyMutationCount),
+    count(source.mutation),
+    typeof source.mutations === 'number' ? count(source.mutations) : 0,
+  )
+  for (const definition of MUTATION_CATALOG.slice(0, legacyCount)) {
+    if (seenMutations.has(definition.id)) continue
+    seenMutations.add(definition.id)
+    mutations.push({ id: definition.id, unlockedAt: timestamp, runDate: today, deathCause: 'legacy-run', runId: `legacy-${definition.id}` })
+  }
+
+  const history = Array.isArray(source.runHistory)
+    ? source.runHistory.filter((item): item is RunMemory => {
+      const run = record(item)
+      return typeof run.id === 'string' && typeof run.date === 'string' && typeof run.config === 'object'
+    }).slice(0, MAX_RUN_HISTORY)
+    : []
+  const audio = record(source.audio)
+
+  return {
+    version: PROFILE_VERSION,
+    bestScore: count(source.bestScore),
+    totalRuns: count(source.totalRuns),
+    totalEcho: count(source.totalEcho),
+    currentStreak: count(source.currentStreak),
+    lastRunDate: typeof source.lastRunDate === 'string' ? isoDate(source.lastRunDate, today) : null,
+    seenOnboarding: source.seenOnboarding === true,
+    mutations,
+    runHistory: history,
+    audio: {
+      muted: typeof audio.muted === 'boolean' ? audio.muted : fallback.audio.muted,
+      musicVolume: clamp01(audio.musicVolume, fallback.audio.musicVolume),
+      sfxVolume: clamp01(audio.sfxVolume, fallback.audio.sfxVolume),
+    },
+    createdAt: isoTime(source.createdAt, timestamp),
+    updatedAt: isoTime(source.updatedAt, timestamp),
+  }
+}
+
+function browserStorage(): ProfileStorage | null {
+  try { return typeof window === 'undefined' ? null : window.localStorage } catch { return null }
+}
+
+export function loadProfile(storage: ProfileStorage | null = browserStorage()): ThreadRunnerProfileV1 {
+  if (!storage) return createDefaultProfile()
+  try {
+    const current = storage.getItem(PROFILE_STORAGE_KEY)
+    const legacy = current ?? storage.getItem(LEGACY_PROFILE_STORAGE_KEY)
+    const legacyMutationCount = Number(storage.getItem(LEGACY_MUTATION_STORAGE_KEY) ?? 0)
+    const profile = migrateProfile(legacy, { legacyMutationCount })
+    storage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile))
+    return profile
+  } catch {
+    return createDefaultProfile()
+  }
+}
+
+export function saveProfile(profile: ThreadRunnerProfileV1, storage: ProfileStorage | null = browserStorage()): boolean {
+  if (!storage) return false
+  try {
+    storage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(migrateProfile(profile)))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function dayDistance(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
+}
+
+export function recordCompletedRun(profileInput: ThreadRunnerProfileV1, run: CompletedRunInput): CompletedRunResult {
+  const completedAt = run.completedAt ? new Date(run.completedAt).toISOString() : new Date().toISOString()
+  const profile = migrateProfile(profileInput, { now: new Date(completedAt) })
+  const date = isoDate(run.date, completedAt.slice(0, 10))
+  const deathCause = normalizeDeathCause(run.deathCause)
+  const runId = run.id ?? `${date}-${profile.totalRuns + 1}-${Math.max(0, Math.floor(run.score))}`
+  const ownedMutationIds = profile.mutations.map((entry) => entry.id)
+  const definition = run.mutationOverride && !ownedMutationIds.includes(run.mutationOverride)
+    ? getMutationById(run.mutationOverride)
+    : getUnlockForDeathCause(deathCause, ownedMutationIds)
+  const mutationUnlocked: MutationMemory | null = definition
+    ? { id: definition.id, unlockedAt: completedAt, runDate: date, deathCause, runId }
+    : null
+  if (mutationUnlocked) profile.mutations.push(mutationUnlocked)
+
+  const nextStreak = profile.lastRunDate === null
+    ? 1
+    : profile.lastRunDate === date
+      ? profile.currentStreak
+      : dayDistance(profile.lastRunDate, date) === 1 ? profile.currentStreak + 1 : 1
+  const memory: RunMemory = {
+    id: runId,
+    date,
+    score: count(run.score),
+    echo: count(run.echo),
+    deathCause,
+    config: run.config,
+    mutationUnlocked: mutationUnlocked?.id ?? null,
+    completedAt,
+  }
+  profile.bestScore = Math.max(profile.bestScore, memory.score)
+  profile.totalRuns += 1
+  profile.totalEcho += memory.echo
+  profile.currentStreak = nextStreak
+  profile.lastRunDate = date
+  profile.runHistory = [memory, ...profile.runHistory.filter((item) => item.id !== runId)].slice(0, MAX_RUN_HISTORY)
+  profile.updatedAt = completedAt
+  return { profile, mutationUnlocked }
+}
