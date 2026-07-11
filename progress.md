@@ -37,3 +37,64 @@ Original prompt: Build a fresh 3D vertical slice of ThreadRunner: a polished 3-l
 - Optional next pass: add post-processing bloom and richer procedural cat animations if this branch graduates beyond the 90-minute slice.
 - Remaining feel limits for a later pass: no audio/haptics, repeated hazard motion is still simple, and the lane spring is tuned for keyboard rather than analog input.
 - Remaining showcase gap: animation is procedural rather than authored keyframe animation, the main Three/R3F bundle remains about 312 KB gzip, and the generated hazard decals still reveal their 2D origin at extreme close-up.
+
+## Recovery audit — 2026-07-12
+
+This audit is based on the current `completion/showcase-pass` working tree and a fresh rendered browser capture. Historical claims above remain useful context, but are not treated as current verification until re-tested.
+
+### Product and visual thesis
+- Visual thesis: an ink-and-velvet living argument tunnel; cyan identifies the runner and Echo, amber identifies Cats, red identifies Drama, violet identifies Alien, and neutral world elements stay blue-black.
+- Content flow: Today's Run poster -> concise onboarding -> uninterrupted run -> cause/reveal -> Avatar Memory -> community results -> replay.
+- Interaction thesis: character-led motion, short authored telegraphs, clipped UI transitions, restrained glow, and no decorative motion that competes with hazards.
+
+### Feature classification before recovery edits
+- **Broken:** Landing / Today's Run screen and its onboarding/actions. The markup exists, but no matching layout CSS exists; fresh 1280x720 capture placed the full screen at `y=720`, below the canvas, leaving only the idle 3D scene visible.
+- **Partially implemented:** Community results and daily-run flow. Parser, mock provider, vote tally, deterministic seed, and screen markup exist; the screen is unstyled/unverified and the required whitelisted `!bless wholesome` command is absent.
+- **Complete, historically tested; re-verification required:** Active gameplay, lane movement, buffered jump, procedural player animation, Echo pickups/scoring, combo, near miss, Thread Shield, all nine hazard families, fair director, collision, death, mutation unlock, mutation persistence, Avatar / Memory screen, and restart.
+- **Complete, current source inspection:** Versioned local profile storage, duplicate-safe mutation unlocks, local platform fallback, date-based daily seed, stable gameplay hitboxes, and WebGL/R3F baseline.
+- **Partially implemented:** Audio. A coherent procedural WebAudio module and persistent preferences exist, but no gameplay/menu integration imports it, so the rendered product is silent.
+- **Partially implemented:** Mobile controls. Swipe gestures exist; explicit reachable touch controls and current narrow-layout verification are missing.
+- **Partially implemented / visually inconsistent:** Generated emblem decals are small and integrated into shallow 3D forms, but the unstyled new UI breaks the authored presentation; remaining texture-origin artifacts need screenshot review at gameplay distance.
+- **Missing:** Visible startup/loading treatment, clear runtime error fallback, README.md, real AGENTS.md, dedicated typecheck/test scripts, and current QA documentation.
+- **Unverified in this recovery run:** Production build, current director self-test, full death/reveal/memory/replay loop, persistence after refresh, every hazard presentation, audio policy behavior, and 390x844 layout.
+- **Partially implemented:** Devvit readiness. The platform/storage boundaries exist and local fallback works in source, but there is no Devvit dependency/configuration or in-Devvit test; deployment must not be claimed.
+- **Complete and tested:** Git health at audit start. Working tree clean, branch `completion/showcase-pass`, tracking `origin/completion/showcase-pass`, origin points to the existing private GitHub repository, latest checkpoint `16e1ea3`.
+
+### Recovery order
+1. Restore the visible Today / Community flow and coherent responsive UI.
+2. Wire audio, touch controls, loading/fallback presentation, and the missing wholesome command without replacing gameplay systems.
+3. Run domain, production, desktop, mobile, hazard-gallery, persistence, audio, and full-loop QA; refine from screenshots.
+4. Update development documentation, create logical commits, and push only `completion/showcase-pass`.
+
+### Recovery implementation — presentation and systems
+- Restored Today's Run and Community Results as full-viewport authored overlays. Fresh 1280x720 full-page capture now shows the start flow, character, modifier cards, command evidence, actions, and no document overflow.
+- Added strict `!bless wholesome` parsing, vote counting, deterministic seed participation, mock votes, platform winner data, Today's command evidence, and the rare-Halo community result row.
+- Gated lane, jump, swipe, and `advanceTime` updates behind the active play view, eliminating hidden menu-state mutation.
+- Wired the existing gesture-safe procedural audio module to inputs, pickups, combo, near misses, hazards, shield, impact, death, mutation, UI, and restart; added a persistent authored mute control and synchronized audio preference mirrors.
+- Added explicit mobile left/jump/right controls while retaining swipes, touch cancellation, safe-area placement, menu pan behavior, and a lower mobile DPR cap.
+- Added a WebGL fallback and scene-ready loading curtain; community loading/unavailable states no longer fabricate live totals.
+- Reduced global transparent particle overdraw and limited thread motes to active gameplay.
+- Strengthened hazard motion: Laser visibly sweeps, Reply Wall unlocks apart, Thread Split begins joined then separates, Watching Eye fires a readable lane column, and Orbiting Shards align a gap toward the safe route.
+- Fixed completed-run idempotency for repeated explicit run IDs and deep-migrated legacy run configs to the current Wholesome-aware daily model.
+- Added executable domain tests. `npm test` passed director fairness (5 seeds / 360 beats), 12-command community tally, profile idempotency/mutation dedupe/legacy migration, and local platform fallback.
+
+### Recovery QA — 2026-07-12
+- `npm run check` passed in the final working tree: ESLint, TypeScript project checking, four domain-test groups, and the Vite production build.
+- Final production output: `index.html` 0.57 KB gzip, CSS 7.39 KB gzip, JavaScript 330.40 KB gzip. The existing single-chunk size warning remains; gameplay assets remain 34.9 KB total.
+- Official game-client hazard gallery entered through the real Today screen and rendered all nine telegraphed hazards in sequence: Yarn Ball, Cat Pounce, Laser Sweep, Reply Wall, Argument Burst, Thread Split, Watching Eye, Gravity Distortion, and Orbiting Shards.
+- Adaptive gameplay QA survived to depth 348.5 and verified 36 Echo pickups, combo x4, one near miss, active Thread Shield, milestones through depth 300, speed escalation, and no console errors.
+- Full-loop browser QA verified Today -> Community Results -> play -> three Echo pickups -> Reply Wall collision -> hit-stop/impact flash/slow death -> `THE RUN REMEMBERS.` -> Reply Burn unlock -> Avatar Memory -> restart -> score reset -> refresh persistence. The repeated-run domain test confirms duplicate run IDs and repeated death families do not duplicate stats or mutations.
+- Death-moment capture verified `view=playing`, `mode=dying`, 0.047 seconds of hit-stop remaining, active impact flash, named cause, and the remembrance title only during the collision moment.
+- Audio QA verified no context before interaction, successful gesture unlock on play, event-driven cues, mute persistence in `threadrunner.audio.v1`, synchronized profile preference data, and no autoplay console errors.
+- Desktop 1280x720 and mobile 390x844 captures passed with zero document overflow, no console/page/request errors, and the intended Today, Community, gameplay, reveal, Memory, and mobile-control layouts. Mobile button QA verified right-lane settling, airborne jump, and swipe-left return.
+- Production preview at `127.0.0.1:4173` loaded Today, entered gameplay, advanced the deterministic run, loaded hazards, and produced no console, page, or asset-request errors.
+- Final visual review completed after captures. The last refinement increased narrow-screen onboarding and command-evidence legibility without changing the composition; the refined 390x844 capture still has exact viewport bounds.
+
+### Honest remaining work
+- Devvit is not installed or deployment-tested. A future adapter still needs current Reddit user/comments, vote persistence, profile persistence, and leaderboard wiring plus manifest/configuration work.
+- Community results are local deterministic fixtures, not live Reddit data.
+- Audio is coherent procedural WebAudio and remains replaceable production placeholder audio.
+- The Three/R3F application remains one 330.40 KB gzip JavaScript chunk; code splitting and real-device frame profiling are the main technical follow-ups.
+- Procedural motion is lightweight and responsive, but a future art pass could further refine Cat pounce arcs and extreme-close emblem depth without changing gameplay.
+
+Current branch: `completion/showcase-pass`. Recovery began from checkpoint `16e1ea3`; final recovery commit hashes are recorded in the delivery report after logical commits are created.
