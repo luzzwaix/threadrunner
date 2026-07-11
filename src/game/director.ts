@@ -629,7 +629,7 @@ export function nextDirectorBeat(state: DirectorState): DirectorAdvance {
   const tier = difficultyAt(state.nextEncounterDistance, state.config)
   const phase = phaseAt(state.beatIndex, state.config)
   let commonSafeLane = chooseSafeLane(cursor, state.lastSafeLane, phase)
-  let hazards: HazardSpawnDescriptor[] = []
+  const hazards: HazardSpawnDescriptor[] = []
 
   if (phase !== 'recovery') {
     const primaryKind = consumeKind()

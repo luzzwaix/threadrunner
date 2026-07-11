@@ -86,7 +86,7 @@ export function createLocalPlatform(options: LocalPlatformOptions = {}): ThreadR
       const result: CommunityResults = {
         sourceDate,
         votes,
-        winners: { curse: 'cats', trap: 'drama', mutation: 'alien' },
+        winners: { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' },
         tomorrow: calculateTomorrowConfig(votes, sourceDate),
       }
       return result

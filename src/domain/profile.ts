@@ -1,4 +1,4 @@
-import type { DailyRunConfig } from './dailyRun'
+import { getDailySeed, type DailyRunConfig } from './dailyRun'
 import {
   MUTATION_CATALOG,
   getMutationById,
@@ -107,6 +107,24 @@ function isoTime(value: unknown, fallback: string): string {
   return new Date(value).toISOString()
 }
 
+function dailyConfig(value: unknown, fallbackDate: string): DailyRunConfig {
+  const source = record(value)
+  const date = isoDate(source.date, fallbackDate)
+  const modifiers = {
+    curse: 'cats',
+    trap: 'drama',
+    blessing: 'wholesome',
+    mutation: 'alien',
+  } as const
+  return {
+    ...modifiers,
+    date,
+    seed: typeof source.seed === 'string' && source.seed.length > 0
+      ? source.seed
+      : getDailySeed(date, modifiers),
+  }
+}
+
 export function createDefaultProfile(now: Date = new Date()): ThreadRunnerProfileV1 {
   const timestamp = now.toISOString()
   return {
@@ -160,12 +178,25 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
     mutations.push({ id: definition.id, unlockedAt: timestamp, runDate: today, deathCause: 'legacy-run', runId: `legacy-${definition.id}` })
   }
 
-  const history = Array.isArray(source.runHistory)
-    ? source.runHistory.filter((item): item is RunMemory => {
-      const run = record(item)
-      return typeof run.id === 'string' && typeof run.date === 'string' && typeof run.config === 'object'
-    }).slice(0, MAX_RUN_HISTORY)
-    : []
+  const history: RunMemory[] = []
+  if (Array.isArray(source.runHistory)) {
+    for (const candidate of source.runHistory) {
+      const run = record(candidate)
+      if (typeof run.id !== 'string' || typeof run.date !== 'string' || typeof run.config !== 'object') continue
+      const date = isoDate(run.date, today)
+      history.push({
+        id: run.id,
+        date,
+        score: count(run.score),
+        echo: count(run.echo),
+        deathCause: normalizeDeathCause(typeof run.deathCause === 'string' ? run.deathCause : 'legacy-run'),
+        config: dailyConfig(run.config, date),
+        mutationUnlocked: isMutationId(run.mutationUnlocked) ? run.mutationUnlocked : null,
+        completedAt: isoTime(run.completedAt, timestamp),
+      })
+      if (history.length >= MAX_RUN_HISTORY) break
+    }
+  }
   const audio = record(source.audio)
 
   return {
@@ -226,6 +257,9 @@ export function recordCompletedRun(profileInput: ThreadRunnerProfileV1, run: Com
   const date = isoDate(run.date, completedAt.slice(0, 10))
   const deathCause = normalizeDeathCause(run.deathCause)
   const runId = run.id ?? `${date}-${profile.totalRuns + 1}-${Math.max(0, Math.floor(run.score))}`
+  if (run.id && profile.runHistory.some((memory) => memory.id === run.id)) {
+    return { profile, mutationUnlocked: null }
+  }
   const ownedMutationIds = profile.mutations.map((entry) => entry.id)
   const definition = run.mutationOverride && !ownedMutationIds.includes(run.mutationOverride)
     ? getMutationById(run.mutationOverride)
