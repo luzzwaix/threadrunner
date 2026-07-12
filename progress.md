@@ -201,3 +201,11 @@ Fresh rendered inspection was completed before editing on `completion/showcase-p
 - Browser gameplay QA found and fixed an attack-window fairness regression: safe-lane changes now grant a 0.48-second reaction interval before collision authority activates. A lane-input bot then survived all three attacks and reached `THREAD SURVIVED` with `dailyComplete: true`.
 - Added a real Daily Run completion overlay with score context, Memory access, and replay. The normal obstacle pool retires before the boss and is not recycled during the encounter.
 - `npm test`, `npm run typecheck`, and `npm run lint` passed after integration; the required full pre-commit check is recorded with the checkpoint commit.
+
+### Signature experience checkpoint 3 — 2026-07-13
+- Added a deterministic 112-fragment Thread Cat fracture using one pooled `InstancedMesh` draw call plus one intact Echo Core mesh. Fragment capacity is bounded to 80–160, matrices and buffers are reused, and cause/daily-seed/collision direction control the authored scatter.
+- Death now stages impact, visible cause, fracture, Echo Core orbit, `THE RUN REMEMBERS`, reverse reconstruction, mutation lock-in, and result reveal across a model-authoritative 2.78-second sequence. Normal hazards and pickups stop resolving after collision.
+- Mutation persistence occurs during reconstruction rather than after it. The rebuilt rig receives the new or deepened mutation before it reappears, and the result UI does not interrupt reconstruction.
+- Rendered desktop captures inspected exact fracture, orbit, reconstruction, lock-in, and reveal states. Fragments were enlarged/brightened after inspection, boss pickups were removed from the climax, and the reveal pose was rotated to expose front/three-quarter mutation zones.
+- Refresh after reconstruction preserved the new Alien Eyes memory and run history. Browser QA reported no console or page errors.
+- Added fracture invariants to the executable test harness: deterministic transforms, finite matrices, pool reuse, bounded capacity, all phases visited, and valid reconstruction completion.

@@ -48,6 +48,8 @@ import {
   type BossFrame,
 } from './boss/bossDirector'
 import { WatchingThreadBoss } from './boss/WatchingThreadBoss'
+import { ThreadCatFracture } from './effects/ThreadCatFracture'
+import { FRACTURE_TIMELINE_MS, type FracturePhase } from './effects/fracturePool'
 
 const LANES = [...LANE_CENTERS]
 const PLAYER_Z = 2.45
@@ -164,6 +166,7 @@ type GameEventKind =
   | 'boss_intro'
   | 'boss_warning'
   | 'boss_survived'
+  | 'mutation_rebuild'
 
 type GameEvent = {
   id: number
@@ -229,6 +232,10 @@ type GameModel = {
   mutationDepths: Partial<Record<MutationId, number>>
   deathCause: HazardKind | null
   deathTimer: number
+  deathSequenceMs: number
+  deathEventKey: number
+  deathMutationReady: boolean
+  mutationCuePlayed: boolean
   deathFocusX: number
   deathFocusTimer: number
   hitStop: number
@@ -332,6 +339,7 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
     lean: 0, speed: 12.8, distance: 0, echo: 0, echoesCollected: 0, echoGain: 1,
     comboCount: 0, comboMultiplier: 1, comboTimer: 0, nearMisses: 0, shieldTimer: 0,
     milestone: 0, milestonePulse: 0, nextMilestone: 100, mutation, mutationIds: [], mutationDepths: {}, deathCause: null, deathTimer: 0,
+    deathSequenceMs: 0, deathEventKey: 0, deathMutationReady: false, mutationCuePlayed: false,
     deathFocusX: 0, deathFocusTimer: 0,
     hitStop: 0, restartTimer: 0, flash: 0, shake: 0, pop: 0, echoPulse: 0, popSide: 0,
     director: runtime.director, pendingHazards: runtime.pendingHazards, hazards: runtime.hazards,
@@ -377,6 +385,10 @@ function restart(model: GameModel) {
   model.nextMilestone = 100
   model.deathCause = null
   model.deathTimer = 0
+  model.deathSequenceMs = 0
+  model.deathEventKey = 0
+  model.deathMutationReady = false
+  model.mutationCuePlayed = false
   model.deathFocusX = 0
   model.deathFocusTimer = 0
   model.hitStop = 0
@@ -404,12 +416,16 @@ function kill(model: GameModel, cause: HazardKind, focusX: number) {
   model.mode = 'dying'
   model.deathCause = cause
   model.deathTimer = 0.82
+  model.deathSequenceMs = 0
+  model.deathEventKey = model.eventCounter + 2
+  model.deathMutationReady = false
+  model.mutationCuePlayed = false
   model.deathFocusX = focusX
   model.deathFocusTimer = 0.24
   model.hitStop = 0.085
   model.flash = 0.22
   model.shake = 0.4
-  model.mutationPulse = 1
+  model.mutationPulse = 0
   model.laneV *= 0.25
   if (model.bossStarted) {
     model.bossState = advanceBossEncounter(model.bossPlan, model.bossState, 0, { playerDied: true })
@@ -452,6 +468,14 @@ function stageQaHazard(model: GameModel) {
 function smoothstep(value: number) {
   const clamped = THREE.MathUtils.clamp(value, 0, 1)
   return clamped * clamped * (3 - 2 * clamped)
+}
+
+function fracturePhaseAt(elapsedMs: number): FracturePhase {
+  if (elapsedMs < FRACTURE_TIMELINE_MS.impactEnd) return 'impact'
+  if (elapsedMs < FRACTURE_TIMELINE_MS.fractureEnd) return 'fracture'
+  if (elapsedMs < FRACTURE_TIMELINE_MS.orbitEnd) return 'orbit'
+  if (elapsedMs < FRACTURE_TIMELINE_MS.reconstructEnd) return 'reconstruct'
+  return 'complete'
 }
 
 function updateHazardMotion(hazard: Hazard, distance: number) {
@@ -502,6 +526,10 @@ function startBossEncounter(model: GameModel) {
   model.bossProtectedWindowId = null
   retireNormalHazards(model)
 
+  model.pickups.forEach((pickup) => {
+    pickup.active = false
+    pickup.collectTimer = 0
+  })
   const opening = model.bossPlan.attacks[0].windows[0]
   const shieldPickup = model.pickups.find((pickup) => pickup.kind === 'thread_shield')
   if (opening && shieldPickup) {
@@ -584,6 +612,7 @@ function stageQaBoss(model: GameModel) {
 function updateModel(model: GameModel, rawDt: number) {
   const dt = Math.min(rawDt, 0.05)
   if (model.qaFrozen) return
+  if (model.mode === 'dying') model.deathSequenceMs += dt * 1000
   model.flash = Math.max(0, model.flash - dt * 1.85)
   model.shake = Math.max(0, model.shake - dt)
   model.pop = Math.max(0, model.pop - dt)
@@ -615,50 +644,53 @@ function updateModel(model: GameModel, rawDt: number) {
     model.hitStop = Math.max(0, model.hitStop - dt)
     return
   }
-  const deathProgress = THREE.MathUtils.clamp(1 - model.deathTimer / 0.82, 0, 1)
-  const timeScale = model.mode === 'dying' ? THREE.MathUtils.lerp(0.12, 0.32, deathProgress) : 1
-  const step = dt * timeScale
-
   if (model.mode === 'dying') {
-    model.deathTimer -= dt
+    model.deathTimer = Math.max(0, model.deathTimer - dt)
     model.lean += dt * 3.8
     model.jumpY = Math.max(0, model.jumpY - dt * 2.3)
-    if (model.deathTimer <= 0) model.mode = 'dead'
-  } else {
-    model.speed = Math.min(18.8, 12.8 + model.distance * 0.008)
-    const distortionHazard = model.hazards.find((hazard) => gravityFieldAffectsPlayer(hazard, model.playerX, PLAYER_Z))
-    model.distortion = THREE.MathUtils.damp(model.distortion, distortionHazard ? 1 : 0, 7, dt)
-    if (distortionHazard?.motion.type === 'gravity_distortion') {
-      const pullX = LANES[distortionHazard.motion.pullTowardLane]
-      model.laneV += (pullX - model.playerX) * dt * 1.65
+    if (!model.mutationCuePlayed && model.deathSequenceMs >= 2200) {
+      model.mutationCuePlayed = true
+      model.mutationPulse = 1
+      emitGameEvent(model, 'mutation_rebuild')
     }
+    if (model.deathSequenceMs >= FRACTURE_TIMELINE_MS.completeEnd) model.mode = 'dead'
+    return
+  }
 
-    const dx = model.targetX - model.playerX
-    const laneAcceleration = dx * 104 - model.laneV * 21.5
-    model.laneV += laneAcceleration * dt
-    model.laneV = THREE.MathUtils.clamp(model.laneV, -14, 14)
-    model.playerX += model.laneV * dt
-    if (Math.abs(dx) < 0.035 && Math.abs(model.laneV) < 0.22) {
-      model.playerX = model.targetX
-      model.laneV = 0
-    }
-    model.lean = THREE.MathUtils.lerp(model.lean, -model.laneV * 0.055, Math.min(1, dt * 13))
-    if (model.jumpBuffer > 0 && model.jumpY === 0) {
-      model.jumpV = 8.45
-      model.takeoffPulse = 0.16
-      model.jumpBuffer = 0
-      emitGameEvent(model, 'takeoff')
-    }
-    if (model.jumpY > 0 || model.jumpV > 0) {
-      const gravityScale = distortionHazard?.motion.type === 'gravity_distortion' ? distortionHazard.motion.gravityScale : 1
-      model.jumpV -= 24 * gravityScale * dt
-      model.jumpY += model.jumpV * dt
-      if (model.jumpY <= 0) {
-        model.jumpY = 0
-        model.jumpV = 0
-        model.landingPulse = 0.18
-        emitGameEvent(model, 'landing')
-      }
+  const step = dt
+  model.speed = Math.min(18.8, 12.8 + model.distance * 0.008)
+  const distortionHazard = model.hazards.find((hazard) => gravityFieldAffectsPlayer(hazard, model.playerX, PLAYER_Z))
+  model.distortion = THREE.MathUtils.damp(model.distortion, distortionHazard ? 1 : 0, 7, dt)
+  if (distortionHazard?.motion.type === 'gravity_distortion') {
+    const pullX = LANES[distortionHazard.motion.pullTowardLane]
+    model.laneV += (pullX - model.playerX) * dt * 1.65
+  }
+
+  const dx = model.targetX - model.playerX
+  const laneAcceleration = dx * 104 - model.laneV * 21.5
+  model.laneV += laneAcceleration * dt
+  model.laneV = THREE.MathUtils.clamp(model.laneV, -14, 14)
+  model.playerX += model.laneV * dt
+  if (Math.abs(dx) < 0.035 && Math.abs(model.laneV) < 0.22) {
+    model.playerX = model.targetX
+    model.laneV = 0
+  }
+  model.lean = THREE.MathUtils.lerp(model.lean, -model.laneV * 0.055, Math.min(1, dt * 13))
+  if (model.jumpBuffer > 0 && model.jumpY === 0) {
+    model.jumpV = 8.45
+    model.takeoffPulse = 0.16
+    model.jumpBuffer = 0
+    emitGameEvent(model, 'takeoff')
+  }
+  if (model.jumpY > 0 || model.jumpV > 0) {
+    const gravityScale = distortionHazard?.motion.type === 'gravity_distortion' ? distortionHazard.motion.gravityScale : 1
+    model.jumpV -= 24 * gravityScale * dt
+    model.jumpY += model.jumpV * dt
+    if (model.jumpY <= 0) {
+      model.jumpY = 0
+      model.jumpV = 0
+      model.landingPulse = 0.18
+      emitGameEvent(model, 'landing')
     }
   }
 
@@ -689,6 +721,13 @@ function updateModel(model: GameModel, rawDt: number) {
 
   for (const pickup of model.pickups) {
     pickup.collectTimer = Math.max(0, pickup.collectTimer - dt)
+    if (model.bossStarted) {
+      if (pickup.active) {
+        pickup.z += travel
+        if (pickup.z > 8) pickup.active = false
+      }
+      continue
+    }
     pickup.z += travel
     if (pickup.z > 8) {
       const minZ = Math.min(...model.pickups.map((item) => item.z))
@@ -1694,6 +1733,15 @@ function GameScene({
     : phaseSnapshot.phase === 'pressure'
       ? { background: '#090619', fog: '#130a24', key: '#d7d5ff', accent: '#a45cff' }
       : { background: '#100611', fog: '#1b0819', key: '#ffd6e0', accent: '#ff436f' }
+  const showIntactThreadCat = presentation !== 'run'
+    || model.mode !== 'dying'
+    || model.deathSequenceMs < 430
+    || model.deathSequenceMs >= 2250
+  const threadCatPresentation: ScenePresentation = presentation === 'run'
+    && model.mode === 'dying'
+    && model.deathSequenceMs >= 2250
+    ? 'reveal'
+    : presentation
   useFrame((_, dt) => {
     if (active) updateModel(model, dt)
     if (!active) return
@@ -1721,17 +1769,32 @@ function GameScene({
         <WatchingThreadBoss frame={bossFrame} playerZ={PLAYER_Z} visible={model.bossStarted} />
       )}
       {presentation === 'run' && <SpeedLines model={model} />}
-      {presentation === 'run' && <EchoPickups model={model} />}
+      {presentation === 'run' && model.mode === 'running' && <EchoPickups model={model} />}
       {presentation === 'run' && <Hazards model={model} />}
       {presentation !== 'run' && <MemoryStage />}
       <PlayerGuide model={model} />
-      <ThreadCat
-        model={model}
-        presentation={presentation}
-        selectedMutationId={selectedMutationId}
-        playerZ={PLAYER_Z}
-        awareness={presentation === 'run' ? getThreadCatAwareness(model) : null}
-      />
+      <group visible={showIntactThreadCat}>
+        <ThreadCat
+          model={model}
+          presentation={threadCatPresentation}
+          selectedMutationId={selectedMutationId}
+          playerZ={PLAYER_Z}
+          awareness={threadCatPresentation === 'run' ? getThreadCatAwareness(model) : null}
+        />
+      </group>
+      {presentation === 'run' && (
+        <ThreadCatFracture
+          active={model.mode === 'dying'}
+          eventKey={model.deathEventKey}
+          seed={`${model.seed}:${model.deathEventKey}`}
+          cause={model.deathCause ?? 'unknown'}
+          collisionDirection={[Math.sign(model.playerX - model.deathFocusX) || Math.sign(model.playerX) || 1, 0.12, 0.18]}
+          fragmentCount={112}
+          timelineMs={model.deathSequenceMs}
+          position={[model.playerX, 0.72 + model.jumpY, PLAYER_Z]}
+          scale={0.62}
+        />
+      )}
       <ImpactEffects model={model} />
       {presentation === 'run' && <Sparkles count={18} scale={[9, 5, 58]} position={[0, 2.6, -30]} size={1.25} speed={0.18} color="#6adff5" opacity={0.3} />}
     </>
@@ -1771,6 +1834,7 @@ function audioCueForEvent(event: GameEvent): AudioCue | null {
       if (event.hazardKind === 'laser_sweep') return 'laser_warn'
       return 'alien_pulse'
     case 'boss_survived': return 'combo'
+    case 'mutation_rebuild': return 'mutation'
     case 'hazard_warning':
       if (event.hazardKind === 'laser_sweep') return 'laser_warn'
       if (event.hazardKind === 'yarn_ball' || event.hazardKind === 'cat_pounce') return 'cat_warn'
@@ -1852,6 +1916,7 @@ function App() {
     milestone: 0,
     milestonePulse: 0,
     deathCause: model.deathCause,
+    deathSequenceMs: 0,
   })
 
   useEffect(() => {
@@ -1912,6 +1977,7 @@ function App() {
       milestone: model.milestone,
       milestonePulse: model.milestonePulse,
       deathCause: model.deathCause,
+      deathSequenceMs: model.deathSequenceMs,
     })
   }, [model])
 
@@ -1934,7 +2000,7 @@ function App() {
   }, [hud, model])
 
   useEffect(() => {
-    if (hud.mode !== 'dead' || !model.deathCause) return
+    if (hud.deathSequenceMs < FRACTURE_TIMELINE_MS.orbitEnd || model.deathMutationReady || !model.deathCause) return
     let deathEvent: GameEvent | undefined
     for (let index = model.events.length - 1; index >= 0; index -= 1) {
       if (model.events[index].kind === 'death') {
@@ -1965,13 +2031,15 @@ function App() {
     model.mutationIds = result.profile.mutations.map((entry) => entry.id)
     model.mutationDepths = Object.fromEntries(result.profile.mutations.map((entry) => [entry.id, entry.depth]))
     model.mutation = model.mutationIds.length
-    model.mutationPulse = 1
+    model.deathMutationReady = true
     if (result.mutationChanged) {
       setSelectedMutationId(result.mutationChanged.id)
-      threadRunnerAudio.play('mutation', result.mutationChanged.kind === 'unlocked' ? 1.2 : 1)
     }
-    setAppView('reveal')
-  }, [dailyConfig, hud.mode, model])
+  }, [dailyConfig, hud.deathSequenceMs, model])
+
+  useEffect(() => {
+    if (hud.mode === 'dead' && model.deathMutationReady) setAppView('reveal')
+  }, [hud.mode, model])
 
   const moveLane = useCallback((dir: number) => {
     if (appView !== 'playing' || model.mode !== 'running' || model.dailyComplete) return
@@ -2166,6 +2234,12 @@ function App() {
         pickupPop: Number(model.pop.toFixed(2)),
         distortion: Number(model.distortion.toFixed(2)),
         deathFocus: Number(model.deathFocusTimer.toFixed(2)),
+        fracture: {
+          eventKey: model.deathEventKey,
+          elapsedMs: Math.round(model.deathSequenceMs),
+          phase: fracturePhaseAt(model.deathSequenceMs),
+          mutationReady: model.deathMutationReady,
+        },
       },
       visibleHazards: model.hazards.filter((h) => h.z > -45 && h.z < 7).map((h) => ({
         kind: h.kind,
@@ -2424,9 +2498,14 @@ function App() {
         </>
       )}
 
-      {appView === 'playing' && hud.mode === 'dying' && (
-        <section className="death-overlay death-moment">
+      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 100 && hud.deathSequenceMs < 680 && (
+        <section className="death-overlay death-moment death-cause-stage">
           <div className="death-kicker">{hud.deathCause ? hud.deathCause.replaceAll('_', ' ').toUpperCase() : 'THREAD BROKEN'}</div>
+        </section>
+      )}
+
+      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 760 && hud.deathSequenceMs < 1500 && (
+        <section className="death-overlay death-moment death-title-stage">
           <h1>THE RUN<br />REMEMBERS.</h1>
         </section>
       )}

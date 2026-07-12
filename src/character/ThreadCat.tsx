@@ -132,7 +132,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
         dt,
       )
     }
-    else if (presentation === 'reveal') root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, -0.34, 5, dt)
+    else if (presentation === 'reveal') root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, 2.34, 5, dt)
     else if (presentation === 'idle') root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, 0.18, 5, dt)
     else root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, metrics.switchIntent * 0.13 + runtimeModel.nearMissPulse * 0.08, 11, dt)
     root.current.scale.set(

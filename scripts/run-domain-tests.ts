@@ -19,6 +19,12 @@ import {
 import { createLocalPlatform, MemoryStorage } from '../src/platform/localPlatform'
 import { runPhaseDirectorSelfTest } from '../src/experience/runPhases.selftest'
 import { runBossDirectorSelfTest } from '../src/boss/bossDirector.selftest'
+import {
+  MAX_FRACTURE_FRAGMENTS,
+  MIN_FRACTURE_FRAGMENTS,
+  ThreadCatFracturePool,
+  runFracturePoolSelfTest,
+} from '../src/effects/fracturePool'
 
 function testDirector() {
   const result = runDirectorSelfTest()
@@ -207,6 +213,20 @@ function testBossDirector() {
   return `${result.checkedSeeds} seeds / ${result.checkedAttacks} attacks / ${result.checkedWindows} safe windows`
 }
 
+function testFracturePool() {
+  const result = runFracturePoolSelfTest()
+  assert.equal(result.passed, true)
+  assert.equal(result.fragmentCount, 112)
+  assert.equal(result.deterministic, true)
+  assert.equal(result.finiteTransforms, true)
+  assert.equal(result.reusedBuffers, true)
+  assert.equal(result.reconstructed, true)
+  assert.deepEqual(result.phasesVisited, ['impact', 'fracture', 'orbit', 'reconstruct', 'complete'])
+  assert.equal(new ThreadCatFracturePool(1).count, MIN_FRACTURE_FRAGMENTS)
+  assert.equal(new ThreadCatFracturePool(999).count, MAX_FRACTURE_FRAGMENTS)
+  return `${result.fragmentCount} pooled fragments / deterministic / finite / reusable`
+}
+
 const results = [
   ['director', testDirector()],
   ['collision', testCollisionFairness()],
@@ -215,6 +235,7 @@ const results = [
   ['platform', await testPlatformFallback()],
   ['run phases', testRunPhases()],
   ['boss director', testBossDirector()],
+  ['fracture pool', testFracturePool()],
 ]
 
 for (const [name, detail] of results) console.log(`PASS ${name}: ${detail}`)
