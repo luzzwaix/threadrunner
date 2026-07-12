@@ -8,6 +8,8 @@ export const THREAD_CAT_BONE_NAMES = [
   'chest',
   'neck',
   'head',
+  'earL',
+  'earR',
   'upperArmL',
   'lowerArmL',
   'pawL',
@@ -244,7 +246,7 @@ function buildBodyGeometry() {
     const rotation = new THREE.Euler(-0.03, 0, side * -0.12)
     builder.add(ear, {
       color: BODY.light,
-      influence: rigid('head'),
+      influence: rigid(side < 0 ? 'earL' : 'earR'),
       matrix: matrixAt(new THREE.Vector3(side * 0.33, 2.35, -0.08), new THREE.Vector3(1, 1, 0.82), rotation),
     })
     addEllipsoid(builder, new THREE.Vector3(side * 0.49, 1.44, -0.01), new THREE.Vector3(0.24, 0.23, 0.27), 2, BODY.light, rigid('chest'))
@@ -330,7 +332,7 @@ function buildAccentGeometry(
   builder.add(core, {
     color: unlocked.has('echo-core') ? ACCENT.cyanBright : ACCENT.cyan,
     influence: rigid('chest'),
-    matrix: matrixAt(new THREE.Vector3(0, 1.24, 0.43), new THREE.Vector3(0.17, 0.19, 0.09), new THREE.Euler(0, 0, Math.PI / 4)),
+    matrix: matrixAt(new THREE.Vector3(0, 1.24, 0.43), new THREE.Vector3(0.145, 0.16, 0.075), new THREE.Euler(0, 0, Math.PI / 4)),
   })
   for (let index = 0; index < 4; index += 1) {
     const angle = index * Math.PI * 0.5 + Math.PI * 0.25
@@ -434,6 +436,8 @@ function createBones() {
   bones.chest.position.set(0, 0.36, -0.02)
   bones.neck.position.set(0, 0.31, -0.01)
   bones.head.position.set(0, 0.3, -0.05)
+  bones.earL.position.set(-0.33, 0.37, 0.02)
+  bones.earR.position.set(0.33, 0.37, 0.02)
   bones.upperArmL.position.set(-0.5, 0.14, 0)
   bones.lowerArmL.position.set(0, -0.43, 0.025)
   bones.pawL.position.set(0, -0.4, -0.04)
@@ -458,6 +462,7 @@ function createBones() {
   bones.spine.add(bones.chest)
   bones.chest.add(bones.neck, bones.upperArmL, bones.upperArmR, bones.ribbonBase)
   bones.neck.add(bones.head)
+  bones.head.add(bones.earL, bones.earR)
   bones.upperArmL.add(bones.lowerArmL)
   bones.lowerArmL.add(bones.pawL)
   bones.upperArmR.add(bones.lowerArmR)
