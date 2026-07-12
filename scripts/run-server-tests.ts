@@ -211,13 +211,22 @@ async function testDailyConfigAndTrigger(): Promise<string> {
     reason: 'not-top-level',
   })
 
+  // Bootstrap: with no config stored, the first comment creates a default
+  // curse_cats config for its own post and the vote is recorded immediately.
   const noConfigRedis = createMemoryRedis()
-  assert.deepEqual(await processCommentCreate(noConfigRedis, makeEvent({})), {
-    status: 'ignored',
-    reason: 'no-active-daily-run',
-  })
+  const bootstrapNow = new Date('2026-07-13T10:30:00.000Z')
+  assert.deepEqual(
+    await processCommentCreate(noConfigRedis, makeEvent({}), [], bootstrapNow),
+    { status: 'recorded', themeKey: 'curse_cats', tally: 1 },
+  )
+  const bootstrapped = await getCurrentDailyRunConfig(noConfigRedis)
+  assert.ok(bootstrapped)
+  assert.equal(bootstrapped.postId, 't3_daily1')
+  assert.equal(bootstrapped.date, '2026-07-13')
+  assert.equal(bootstrapped.activeTheme, 'curse_cats')
+  assert.equal(bootstrapped.lockedAt, '')
 
-  return 'DailyRunConfig persistence and trigger-to-Redis flow verified'
+  return 'DailyRunConfig persistence, bootstrap and trigger-to-Redis flow verified'
 }
 
 async function testDailyScheduler(): Promise<string> {

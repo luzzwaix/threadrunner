@@ -15,12 +15,17 @@ export interface StoredDailyRunConfig {
   postId: string
   votingWindow: { opensAt: string; closesAt: string }
   commandWhitelist: ThemeKey[]
+  /** Theme the game runs on this day: yesterday's winner or the curse_cats default. */
+  activeTheme: ThemeKey
   voteTally: Record<ThemeKey, number>
   uniqueVoters: number
   winningTheme: string
   tieBreakApplied: boolean
   lockedAt: string
 }
+
+/** Fallback theme used when no config and no previous winner exist. */
+export const DEFAULT_THEME: ThemeKey = 'curse_cats'
 
 export interface VoteTransaction {
   multi(): Promise<void>
@@ -125,6 +130,10 @@ export async function getCurrentDailyRunConfig(
     !parsed.voteTally
   ) {
     throw new Error('Stored DailyRunConfig is invalid')
+  }
+  // Configs written before activeTheme existed default to the fallback theme.
+  if (!parsed.activeTheme || !THEME_KEYS.includes(parsed.activeTheme)) {
+    parsed.activeTheme = DEFAULT_THEME
   }
   return parsed
 }

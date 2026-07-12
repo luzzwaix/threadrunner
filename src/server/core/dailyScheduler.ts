@@ -1,6 +1,7 @@
-import { THEME_KEYS, type ThemeKey } from './voteCommands'
+import { THEME_KEYS, utcDayOf, type ThemeKey } from './voteCommands'
 import {
   archiveDailyRunConfig,
+  DEFAULT_THEME,
   getCurrentDailyRunConfig,
   getVoteTallies,
   setCurrentDailyRunConfig,
@@ -74,6 +75,7 @@ export async function getRecentWinners(
 export function createOpenDailyRunConfig(
   date: string,
   postId: string,
+  activeTheme: ThemeKey = DEFAULT_THEME,
 ): StoredDailyRunConfig {
   const opensAt = `${date}T00:00:00.000Z`
   const closesAt = `${addUtcDays(date, 1)}T00:00:00.000Z`
@@ -82,12 +84,32 @@ export function createOpenDailyRunConfig(
     postId,
     votingWindow: { opensAt, closesAt },
     commandWhitelist: [...THEME_KEYS],
+    activeTheme,
     voteTally: Object.fromEntries(THEME_KEYS.map((key) => [key, 0])) as Record<ThemeKey, number>,
     uniqueVoters: 0,
     winningTheme: '',
     tieBreakApplied: false,
     lockedAt: '',
   }
+}
+
+/**
+ * Returns the current DailyRunConfig, bootstrapping a default one when none
+ * exists yet. Without this, the very first real comment (or client fetch)
+ * before any moderator/scheduler setup would have nothing to match against.
+ * The bootstrap config runs the default theme (curse_cats) and opens voting
+ * for the current UTC day.
+ */
+export async function ensureCurrentDailyRunConfig(
+  redis: VoteRedisLike,
+  postId: string,
+  now: Date = new Date(),
+): Promise<StoredDailyRunConfig> {
+  const existing = await getCurrentDailyRunConfig(redis)
+  if (existing) return existing
+  const bootstrap = createOpenDailyRunConfig(utcDayOf(now.getTime()), postId, DEFAULT_THEME)
+  await setCurrentDailyRunConfig(redis, bootstrap)
+  return bootstrap
 }
 
 export interface RolloverResult {

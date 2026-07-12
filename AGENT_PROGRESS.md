@@ -5,12 +5,30 @@ Task spec: build Devvit Web backend (comment-vote parsing, Redis storage,
 daily scheduler, game endpoints) for ThreadRunner. Branch: `feature/devvit-voting`
 (based on `completion/showcase-pass`).
 
-## Current status
+## Session checklist (current topics)
+
+1. [x] Merge fresh `completion/showcase-pass` into `feature/devvit-voting` — `b54d1f7`
+   (clean merge, no conflicts; brought Thread Cat visual commits `052e0dd`, `4ee5731`)
+2. [x] Bootstrap first DailyRunConfig — `ensureCurrentDailyRunConfig` in
+   `dailyScheduler.ts`; the first CommentCreate on any post creates a default
+   config (activeTheme: curse_cats) keyed to that post and UTC day, so real
+   comments always match. Added `activeTheme` to `StoredDailyRunConfig`
+   (legacy configs normalize to curse_cats on read).
+3. [ ] Fix scheduler — idempotency by DATE (not by invocation), 0-vote day →
+   previous winner wins, no previous winner → curse_cats default
+4. [ ] Redis transactions — use official Devvit trigger types instead of the
+   hand-rolled `CommentCreateEvent`; atomic vote writes (atomics already done in `f1aca63`)
+5. [ ] API endpoints — current daily run, player profile, mutations; then
+   devvit build && playtest manual verification
+6. [ ] `npm run check` clean (was green after items 1-2)
+7. [ ] Push branch + Draft PR into `completion/showcase-pass` (NO merge)
+
+## Earlier checkpoints (previous sessions)
 
 **Checkpoint 1 (Devvit skeleton) — DONE, pushed as `f8ecf18`.**
 **Vote command parsing + eligibility (spec section 2) — DONE, pushed as `2618445`.**
 **Atomic Redis vote storage + trigger wiring (spec section 3) — DONE, pushed as `f1aca63`.**
-**Daily scheduler + exact backend DailyRunConfig schema (spec section 4) — DONE.**
+**Daily scheduler + exact backend DailyRunConfig schema (spec section 4) — DONE, `11a2c1b`.**
 
 - `src/server/core/voteCommands.ts`: closed whitelist parser
   (`!curse cats`/`!trap drama`/`!bless wholesome`/`!mutate alien`),
