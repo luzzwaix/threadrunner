@@ -141,3 +141,39 @@ Fresh rendered inspection was completed before editing on `completion/showcase-p
 - Repeat Thread Split deaths now render `SCAR DEEPENED` and advance the same Thread Fracture record from depth 1 to depth 2 without creating a duplicate mutation.
 - Fresh final browser smoke test reported no console errors, page errors, or failed assets; mobile had three visible touch controls and no document overflow.
 - `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` passed. The build remains one 1.185 MB JavaScript chunk (333 KB gzip), which is the remaining bundle-size risk for a later code-splitting pass.
+
+## Premium Thread Cat baseline — 2026-07-12
+- Starting point: clean `completion/showcase-pass` at `3080309`, matching `origin/completion/showcase-pass`.
+- Current playable avatar reads as a round faceted head with narrow capsule limbs, a torus collar, twin cone scarf tails, and several front-mounted mutation ornaments; it lacks a connected feline torso/hip silhouette and convincing rear foot rhythm.
+- Rear gameplay readability is serviceable, but the large spherical head and bright detached front pieces dominate the body while arms, legs, paws, tail, and shoulder weight disappear at distance.
+- Existing motion already preserves responsive lane/jump authority, but secondary motion is mostly independent rotations and the current body does not visually transfer weight through hips, knees, feet, scarf, and tail.
+- Mutation persistence, collision fairness, Today’s Run proof, death/deepening, audio architecture, and mobile camera are verified foundations and should be preserved while replacing the playable body.
+- BEFORE captures are stored only in ignored `tmp/threadcat-before-*` QA folders; they are not product assets and will not be committed.
+
+### Thread Cat checkpoint verification — 2026-07-12
+- Replaced the playable body in place with a connected low-poly feline hero: angular hood/head and ears, muzzle and slit eyes, joined chest/abdomen/hips, articulated upper arms/forearms/paws, thighs/shins/feet, split scarf ribbons, segmented tail, and an inset rear Echo core. Gameplay root transforms and collision dimensions remain unchanged.
+- Procedural motion now transfers through the full body: speed-aware run stride, hip/torso counter-rotation, planted foot articulation, lane anticipation/lean/settle, airborne pose, landing compression, collision recoil, death tumble, blink, and lagged scarf/tail follow-through.
+- Mutation layers were re-anchored to authored body zones and gameplay only shows the latest scar; Memory retains the complete combined avatar. A live Reply Wall death verified Reply Burn unlock, visible shoulder/chest materialization, persisted profile data, and Memory selection.
+- Rendered QA passed at 1440×900 for Today, lane switch/jump, death, and mutated Memory. The 390×844 Today/Memory pass had no horizontal overflow. Both sessions reported zero console or page errors.
+- `npm run check` passed: lint, typecheck, five domain-test groups, and production build. Current production output is 1,192.58 kB JavaScript / 334.20 kB gzip and 31.79 kB CSS / 7.78 kB gzip; the existing single-chunk warning remains.
+
+### Pacing and game-feel checkpoint — 2026-07-12
+- The first five hazard beats now teach a deterministic authored sequence across every daily seed: Yarn Ball, Cat Pounce, Laser Sweep, Reply Wall, then Watching Eye. The seeded shuffle resumes afterward without repeating the final authored hazard, while lane choice and later patterns remain deterministic and seed-driven.
+- The sequence preserves a clean 38-unit opening, three single Cat interactions, then introduces Drama and Alien before the existing pressure-tier controlled combinations. A rendered assisted run survived through depth 387, collected 28 Echoes, crossed three milestones, and confirmed the authored warning order with no console/page errors.
+- Camera follow now acknowledges desktop lane movement more clearly and opens slightly with rising speed while keeping the established rear composition and mobile follow behavior.
+- Removed the large expanding pickup ring; Echo feedback is now the concise crystal burst and integrated core response. Reduced the amber Thread Shield lattice footprint and opacity so it remains unmistakable without hiding the Thread Cat.
+- A genuine Yarn Ball jump at the collision plane produced one near miss, the dedicated event/audio cue, a clean landing, and no collision. `npm run check` passed after the director, visual-semantics, and camera changes; production JavaScript is 1,192.38 kB / 334.18 kB gzip.
+
+### Premium showcase final QA — 2026-07-12
+- Death staging now leaves the contact and killer visible during the 85 ms hit-stop, fades the cause in after 160 ms, and lands `THE RUN REMEMBERS.` after 320 ms. Rendered captures verified visible Yarn Ball contact, directional Thread Cat collapse, the named cause, and the subsequent mutation reveal.
+- Memory selection now shows both original unlock date/cause and latest reinforcement date/cause. Two completed Yarn Ball deaths produced one Cat Scratch record advancing from depth 1 to depth 2, two run-history rows, `SCAR DEEPENED`, and the stronger attached shoulder/back marks; refresh preserved the single depth-2 record.
+- Professional rendered run set: (1) clean Today/opening and an understandable no-input Yarn Ball failure; (2) assisted skilled run through depth 387 with authored Cat/Drama/Alien order, repeated lane changes, 28 Echoes, shield, milestones, controlled pressure patterns, and no runtime errors; (3) intentional failure/replay/repeat failure through mutation unlock, deepening, Memory inspection, refresh persistence, and restart.
+- Mobile 390×844: explicit Right and Jump controls produced lane 2 with `jumpY 1.28`; increased narrow-camera follow keeps the complete hero inside the frame, all three lanes remain visible, document width equals viewport width, mute persists after reload, and the browser reported no console/page errors.
+- Production preview at `127.0.0.1:4173` loaded Today, accepted lane switch and jump, rendered the Thread Cat airborne, and reported no console/page/request errors.
+- Final `npm run check` passed lint, typecheck, all five domain-test groups, and production build. Output: 1,192.50 kB JavaScript / 334.20 kB gzip and 31.80 kB CSS / 7.79 kB gzip. The single-chunk size warning remains the primary technical limitation; Devvit backend/deployment remains intentionally outside this frontend branch.
+- Checkpoints pushed on `completion/showcase-pass`: `de3deb0` authored Thread Cat, `409da11` pacing/readability/game feel, and `5251d87` mutation/Memory/death/mobile presentation.
+
+### Focused Thread Cat rebuild — 2026-07-13
+- Rebuilt only the playable hero using connected runtime geometry because Blender/GLB tooling was unavailable. Temporary silhouette A/B captures selected the compact athletic, small-head/long-leg variant A; the hood-heavy variant B was deleted after it repeated the owl/totem proportions.
+- Replaced the mask-like head, oversized core, short column legs, twin red strips, and detached mutation ornaments with a feline muzzle/ears, long articulated legs and feet, curved single thread ribbon, long counterbalancing tail, restrained inset core, and body-zone mutations.
+- Rendered validation covered rear, true side, three-quarter Memory, three clean lane switches, three takeoffs/landings, a 10+ second assisted run to depth 148, mutation unlock/Memory, all-mutation composition, grayscale, 25% thumbnail, no-glow, and 390×844 mobile. A post-death Memory lean leak found during QA was fixed by isolating gameplay lean from showcase posing.
