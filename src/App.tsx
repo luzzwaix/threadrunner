@@ -36,6 +36,18 @@ import {
 import { localPlatform } from './platform/localPlatform'
 import type { CommunityResults, PlatformUser } from './platform/types'
 import { ThreadCat, type ThreadCatAwareness, type ThreadCatPresentation } from './character/ThreadCat'
+import { createRunPhasePlan, getRunPhaseSnapshot, type RunPhasePlan } from './experience/runPhases'
+import { PhaseEnvironment } from './experience/PhaseEnvironment'
+import {
+  advanceBossEncounter,
+  createBossEncounterState,
+  createWatchingThreadBossPlan,
+  getBossFrame,
+  type BossEncounterPlan,
+  type BossEncounterState,
+  type BossFrame,
+} from './boss/bossDirector'
+import { WatchingThreadBoss } from './boss/WatchingThreadBoss'
 
 const LANES = [...LANE_CENTERS]
 const PLAYER_Z = 2.45
@@ -149,6 +161,9 @@ type GameEventKind =
   | 'collision'
   | 'death'
   | 'restart'
+  | 'boss_intro'
+  | 'boss_warning'
+  | 'boss_survived'
 
 type GameEvent = {
   id: number
@@ -227,6 +242,13 @@ type GameModel = {
   pendingHazards: HazardSpawnDescriptor[]
   hazards: Hazard[]
   pickups: Pickup[]
+  phasePlan: RunPhasePlan
+  bossPlan: BossEncounterPlan
+  bossState: BossEncounterState
+  bossStarted: boolean
+  bossCueKey: string | null
+  bossProtectedWindowId: string | null
+  dailyComplete: boolean
   eventCounter: number
   events: GameEvent[]
   qaIndex: number
@@ -302,6 +324,7 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
     mutation = 0
   }
   const runtime = createDirectorRuntime(seed)
+  const phasePlan = createRunPhasePlan(seed)
   return {
     mode: 'running', seed, lane: 1, targetX: 0, playerX: 0, laneV: 0, jumpBuffer: 0, jumpY: 0, jumpV: 0,
     takeoffPulse: 0, landingPulse: 0, mutationPulse: 0, nearMissPulse: 0, shieldPulse: 0,
@@ -312,7 +335,9 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
     deathFocusX: 0, deathFocusTimer: 0,
     hitStop: 0, restartTimer: 0, flash: 0, shake: 0, pop: 0, echoPulse: 0, popSide: 0,
     director: runtime.director, pendingHazards: runtime.pendingHazards, hazards: runtime.hazards,
-    pickups: makePickups(), eventCounter: 0, events: [], qaIndex: 0, qaFrozen: false,
+    pickups: makePickups(), phasePlan, bossPlan: createWatchingThreadBossPlan(seed), bossState: createBossEncounterState(),
+    bossStarted: false, bossCueKey: null, bossProtectedWindowId: null, dailyComplete: false,
+    eventCounter: 0, events: [], qaIndex: 0, qaFrozen: false,
   }
 }
 
@@ -364,6 +389,13 @@ function restart(model: GameModel) {
   model.pendingHazards = runtime.pendingHazards
   model.hazards = runtime.hazards
   model.pickups = makePickups()
+  model.phasePlan = createRunPhasePlan(model.seed)
+  model.bossPlan = createWatchingThreadBossPlan(model.seed)
+  model.bossState = createBossEncounterState()
+  model.bossStarted = false
+  model.bossCueKey = null
+  model.bossProtectedWindowId = null
+  model.dailyComplete = false
   emitGameEvent(model, 'restart')
 }
 
@@ -379,6 +411,9 @@ function kill(model: GameModel, cause: HazardKind, focusX: number) {
   model.shake = 0.4
   model.mutationPulse = 1
   model.laneV *= 0.25
+  if (model.bossStarted) {
+    model.bossState = advanceBossEncounter(model.bossPlan, model.bossState, 0, { playerDied: true })
+  }
   emitGameEvent(model, 'collision', { hazardKind: cause })
   emitGameEvent(model, 'death', { hazardKind: cause })
 }
@@ -446,6 +481,104 @@ function jumpClearsHazard(hazard: Hazard, jumpY: number) {
   if (hazard.kind === 'argument_burst') return jumpY > 1.02
   if (hazard.kind === 'watching_eye') return jumpY > 1.08
   return false
+}
+
+function retireNormalHazards(model: GameModel) {
+  model.hazards.forEach((hazard, index) => {
+    hazard.z = -84 - index * 2.4
+    hazard.encounterDistance = model.distance + 980 + index
+    hazard.telegraphAtDistance = model.distance + 960 + index
+    hazard.warned = true
+    hazard.acted = true
+    hazard.resolved = true
+  })
+}
+
+function startBossEncounter(model: GameModel) {
+  if (model.bossStarted) return
+  model.bossStarted = true
+  model.bossState = createBossEncounterState()
+  model.bossCueKey = null
+  model.bossProtectedWindowId = null
+  retireNormalHazards(model)
+
+  const opening = model.bossPlan.attacks[0].windows[0]
+  const shieldPickup = model.pickups.find((pickup) => pickup.kind === 'thread_shield')
+  if (opening && shieldPickup) {
+    shieldPickup.active = true
+    shieldPickup.collectTimer = 0
+    shieldPickup.lane = opening.safeLanes[0]
+    shieldPickup.z = PLAYER_Z - 8.5
+  }
+  emitGameEvent(model, 'boss_intro')
+}
+
+function bossDeathCause(frame: BossFrame): HazardKind {
+  if (frame.attack?.kind === 'gaze_sweep') return 'watching_eye'
+  if (frame.attack?.kind === 'thread_grab') return 'thread_split'
+  return frame.attack?.supportHazardKind ?? 'thread_split'
+}
+
+function updateBossEncounter(model: GameModel, dt: number) {
+  if (!model.bossStarted && model.distance >= model.phasePlan.bossStartDistance) startBossEncounter(model)
+  if (!model.bossStarted || model.mode !== 'running' || model.dailyComplete) return
+
+  model.bossState = advanceBossEncounter(model.bossPlan, model.bossState, dt)
+  const frame = getBossFrame(model.bossPlan, model.bossState)
+  const cueKey = frame.attack ? `${frame.attack.id}:${frame.stage}` : frame.stage
+  if (frame.stage === 'telegraph' && model.bossCueKey !== cueKey) {
+    model.bossCueKey = cueKey
+    emitGameEvent(model, 'boss_warning', { hazardKind: bossDeathCause(frame) })
+  }
+
+  const window = frame.dangerWindow
+  const windowReactionSeconds = window ? frame.elapsedSeconds - window.startSeconds : 0
+  if (frame.stage === 'attack' && window && windowReactionSeconds >= 0.48 && model.bossProtectedWindowId !== window.id) {
+    const threat = window.laneThreats.find((candidate) => (
+      Math.abs(LANES[candidate.lane] - model.playerX) < 0.72
+    ))
+    const jumpSafe = Boolean(threat?.jumpClearable && model.jumpY > 0.92)
+    if (threat && !jumpSafe) {
+      if (model.shieldTimer > 0) {
+        model.shieldTimer = 0
+        model.shieldPulse = 1
+        model.flash = Math.max(model.flash, 0.1)
+        model.shake = Math.max(model.shake, 0.1)
+        model.bossProtectedWindowId = window.id
+        emitGameEvent(model, 'shield_break', { hazardKind: bossDeathCause(frame) })
+      } else {
+        kill(model, bossDeathCause(frame), LANES[threat.lane])
+        return
+      }
+    }
+  }
+
+  if (model.bossState.status === 'survived') {
+    model.dailyComplete = true
+    model.speed = 0
+    emitGameEvent(model, 'boss_survived')
+  }
+}
+
+function stageQaPhase(model: GameModel, phaseIndex: 0 | 1 | 2) {
+  restart(model)
+  const distances = [
+    24,
+    model.phasePlan.calmEndDistance + 36,
+    model.phasePlan.pressureEndDistance + 52,
+  ] as const
+  model.distance = distances[phaseIndex]
+  model.speed = Math.min(18.8, 12.8 + model.distance * 0.008)
+  retireNormalHazards(model)
+  model.qaFrozen = true
+}
+
+function stageQaBoss(model: GameModel) {
+  restart(model)
+  model.distance = model.phasePlan.bossStartDistance + 0.1
+  model.speed = 18.8
+  startBossEncounter(model)
+  model.qaFrozen = false
 }
 
 function updateModel(model: GameModel, rawDt: number) {
@@ -537,6 +670,9 @@ function updateModel(model: GameModel, rawDt: number) {
     model.milestonePulse = 2.2
     emitGameEvent(model, 'milestone', { value: model.milestone })
   }
+
+  updateBossEncounter(model, dt)
+  if (model.dailyComplete) return
 
   for (const hazard of model.hazards) {
     hazard.z += travel
@@ -636,7 +772,9 @@ function updateModel(model: GameModel, rawDt: number) {
 
   for (let index = 0; index < model.hazards.length; index += 1) {
     if (model.hazards[index].z <= 8) continue
-    model.hazards[index] = hydrateHazard(takeNextHazard(model), model.hazards[index].poolId, model.distance)
+    if (!model.bossStarted) {
+      model.hazards[index] = hydrateHazard(takeNextHazard(model), model.hazards[index].poolId, model.distance)
+    }
   }
 }
 
@@ -646,6 +784,17 @@ function CameraRig({ model, presentation }: { model: GameModel; presentation: Sc
   const { camera, size } = useThree()
   const look = useMemo(() => new THREE.Vector3(), [])
   useFrame((state, dt) => {
+    const phase = getRunPhaseSnapshot(model.phasePlan, model.distance)
+    const bossFrame = getBossFrame(model.bossPlan, model.bossState)
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const bossFov = model.bossStarted && bossFrame.stage === 'intro' ? 1.5 : 0
+      const targetFov = presentation === 'run' ? 56 + phase.visual.cameraFovOffset + bossFov : 56
+      const nextFov = THREE.MathUtils.damp(camera.fov, targetFov, 3.8, dt)
+      if (Math.abs(nextFov - camera.fov) > 0.001) {
+        camera.fov = nextFov
+        camera.updateProjectionMatrix()
+      }
+    }
     if (presentation !== 'run') {
       const orbit = presentation === 'memory' ? 0.16 + Math.sin(state.clock.elapsedTime * 0.24) * 0.04 : 0
       camera.position.x = THREE.MathUtils.damp(camera.position.x, orbit, 4.5, dt)
@@ -661,12 +810,13 @@ function CameraRig({ model, presentation }: { model: GameModel; presentation: Sc
     const causeFocus = THREE.MathUtils.clamp(model.deathFocusTimer / 0.24, 0, 1)
     const narrow = size.width / Math.max(1, size.height) < 0.7
     const speedPressure = THREE.MathUtils.clamp((model.speed - 12.8) / 6, 0, 1)
+    const bossPullback = model.bossStarted ? (bossFrame.stage === 'intro' ? 0.82 : 0.38) : 0
     const followFactor = narrow ? 0.86 : 0.13
     const lookFactor = narrow ? 0.68 : 0.14
     const focusX = THREE.MathUtils.lerp(model.playerX * followFactor, model.deathFocusX * (narrow ? 0.72 : 0.24), causeFocus)
     camera.position.x = THREE.MathUtils.damp(camera.position.x, focusX + jitterX, 5, dt)
-    camera.position.y = THREE.MathUtils.damp(camera.position.y, 3.72 + speedPressure * 0.08 + model.jumpY * 0.04 + jitterY, 5, dt)
-    camera.position.z = THREE.MathUtils.damp(camera.position.z, 9.72 + speedPressure * 0.2 - causeFocus * 0.16, 5, dt)
+    camera.position.y = THREE.MathUtils.damp(camera.position.y, 3.72 + speedPressure * 0.08 + bossPullback * 0.18 + model.jumpY * 0.04 + jitterY, 5, dt)
+    camera.position.z = THREE.MathUtils.damp(camera.position.z, 9.72 + speedPressure * 0.2 + bossPullback - causeFocus * 0.16, 5, dt)
     look.set(THREE.MathUtils.lerp(model.playerX * lookFactor, model.deathFocusX * (narrow ? 0.6 : 0.36), causeFocus), 1.15, THREE.MathUtils.lerp(-2.35, PLAYER_Z - 0.7, causeFocus))
     camera.lookAt(look)
   })
@@ -1537,6 +1687,13 @@ function GameScene({
   selectedMutationId?: MutationId | null
 }) {
   const accumulator = useRef(0)
+  const phaseSnapshot = getRunPhaseSnapshot(model.phasePlan, model.distance)
+  const bossFrame = getBossFrame(model.bossPlan, model.bossState)
+  const worldColors = phaseSnapshot.phase === 'calm'
+    ? { background: '#070718', fog: '#0b0a22', key: '#d9e6ff', accent: '#4bdcff' }
+    : phaseSnapshot.phase === 'pressure'
+      ? { background: '#090619', fog: '#130a24', key: '#d7d5ff', accent: '#a45cff' }
+      : { background: '#100611', fog: '#1b0819', key: '#ffd6e0', accent: '#ff436f' }
   useFrame((_, dt) => {
     if (active) updateModel(model, dt)
     if (!active) return
@@ -1548,17 +1705,21 @@ function GameScene({
   })
   return (
     <>
-      <color attach="background" args={['#070718']} />
-      <fog attach="fog" args={['#0b0a22', 18, 78]} />
+      <color attach="background" args={[worldColors.background]} />
+      <fog attach="fog" args={[worldColors.fog, 18, phaseSnapshot.phase === 'collapse' ? 70 : 78]} />
       <ambientLight intensity={0.56} color="#7873bd" />
       <hemisphereLight args={['#8c7fff', '#090818', 1.15]} />
-      <directionalLight position={[-4, 8, 6]} intensity={2.4} color="#d9e6ff" castShadow shadow-mapSize={[1024, 1024]} shadow-camera-far={35} />
+      <directionalLight position={[-4, 8, 6]} intensity={2.4} color={worldColors.key} castShadow shadow-mapSize={[1024, 1024]} shadow-camera-far={35} />
       <pointLight position={[4, 2.5, 1]} color="#ff3686" intensity={6} distance={13} />
-      <pointLight position={[-4, 3, -10]} color="#4bdcff" intensity={7} distance={20} />
+      <pointLight position={[-4, 3, -10]} color={worldColors.accent} intensity={7} distance={20} />
       <pointLight position={[0, 3.2, 5.8]} color="#c7faff" intensity={4.2} distance={10} />
       <CameraRig model={model} presentation={presentation} />
       <Road model={model} />
       <TunnelArchitecture />
+      {presentation === 'run' && <PhaseEnvironment snapshot={phaseSnapshot} distance={model.distance} />}
+      {presentation === 'run' && (
+        <WatchingThreadBoss frame={bossFrame} playerZ={PLAYER_Z} visible={model.bossStarted} />
+      )}
       {presentation === 'run' && <SpeedLines model={model} />}
       {presentation === 'run' && <EchoPickups model={model} />}
       {presentation === 'run' && <Hazards model={model} />}
@@ -1604,6 +1765,12 @@ function audioCueForEvent(event: GameEvent): AudioCue | null {
     case 'collision': return 'collision'
     case 'death': return 'death'
     case 'restart': return 'restart'
+    case 'boss_intro': return 'alien_pulse'
+    case 'boss_warning':
+      if (event.hazardKind === 'thread_split') return 'drama_burst'
+      if (event.hazardKind === 'laser_sweep') return 'laser_warn'
+      return 'alien_pulse'
+    case 'boss_survived': return 'combo'
     case 'hazard_warning':
       if (event.hazardKind === 'laser_sweep') return 'laser_warn'
       if (event.hazardKind === 'yarn_ball' || event.hazardKind === 'cat_pounce') return 'cat_warn'
@@ -1807,7 +1974,7 @@ function App() {
   }, [dailyConfig, hud.mode, model])
 
   const moveLane = useCallback((dir: number) => {
-    if (appView !== 'playing' || model.mode !== 'running') return
+    if (appView !== 'playing' || model.mode !== 'running' || model.dailyComplete) return
     const nextLane = THREE.MathUtils.clamp(model.lane + dir, 0, 2)
     if (nextLane === model.lane) return
     model.lane = nextLane
@@ -1818,12 +1985,13 @@ function App() {
   }, [appView, model, playInputCue])
 
   const jump = useCallback(() => {
-    if (appView !== 'playing' || model.mode !== 'running') return
+    if (appView !== 'playing' || model.mode !== 'running' || model.dailyComplete) return
     model.jumpBuffer = 0.12
   }, [appView, model])
 
   const doRestart = useCallback(() => {
-    beginRestart(model)
+    if (model.dailyComplete) restart(model)
+    else beginRestart(model)
     setRevealedMutation(null)
     setAppView('playing')
     publish()
@@ -1907,6 +2075,24 @@ function App() {
         model.shieldPulse = 1
         publish()
       }
+      if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('qa')) {
+        if (event.code === 'Digit1') {
+          stageQaPhase(model, 0)
+          publish()
+        }
+        if (event.code === 'Digit2') {
+          stageQaPhase(model, 1)
+          publish()
+        }
+        if (event.code === 'Digit3') {
+          stageQaPhase(model, 2)
+          publish()
+        }
+        if (event.code === 'Digit4') {
+          stageQaBoss(model)
+          publish()
+        }
+      }
       if (event.code === 'KeyF') {
         if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => undefined)
         else document.exitFullscreen().catch(() => undefined)
@@ -1947,6 +2133,33 @@ function App() {
       milestone: model.milestone,
       deathCause: model.deathCause,
       speed: Number(model.speed.toFixed(1)),
+      phase: (() => {
+        const phase = getRunPhaseSnapshot(model.phasePlan, model.distance)
+        return {
+          id: phase.phase,
+          label: phase.label,
+          progress: phase.phaseProgress,
+          distanceToBoss: phase.distanceToBoss,
+          boundaries: {
+            calmEnd: model.phasePlan.calmEndDistance,
+            pressureEnd: model.phasePlan.pressureEndDistance,
+            bossStart: model.phasePlan.bossStartDistance,
+          },
+        }
+      })(),
+      boss: (() => {
+        const frame = getBossFrame(model.bossPlan, model.bossState)
+        return {
+          started: model.bossStarted,
+          status: model.bossState.status,
+          stage: frame.stage,
+          attack: frame.attack?.kind ?? null,
+          safeLanes: frame.safeLanes,
+          blockedLanes: frame.blockedLanes,
+          secondsRemaining: frame.secondsRemaining,
+          dailyComplete: model.dailyComplete,
+        }
+      })(),
       effects: {
         hitStop: Number(model.hitStop.toFixed(3)),
         flash: Number(model.flash.toFixed(2)),
@@ -2013,6 +2226,8 @@ function App() {
   const selectedDefinition = selectedMutationId ? getMutationById(selectedMutationId) : null
   const latestRun = profile.runHistory[0]
   const pixelRatioCap = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1.4 : 1.65
+  const phaseSnapshot = getRunPhaseSnapshot(model.phasePlan, model.distance)
+  const bossFrame = getBossFrame(model.bossPlan, model.bossState)
 
   return (
     <main
@@ -2181,9 +2396,17 @@ function App() {
       </aside>
 
       <div className="run-status">
-        <span>{hud.distance < 140 ? 'FLOW' : hud.distance < 300 ? 'PRESSURE' : 'SURGE'}</span>
+        <span>{model.bossStarted ? 'WATCHING THREAD' : phaseSnapshot.label}</span>
         <div className="speed-meter"><i style={{ width: `${Math.min(100, (hud.speed / 18.8) * 100)}%` }} /></div>
       </div>
+
+      {model.bossStarted && !model.dailyComplete && bossFrame.attack && (
+        <div className={`boss-status is-${bossFrame.stage}`}>
+          <span>{bossFrame.attack.kind.replaceAll('_', ' ').toUpperCase()}</span>
+          <i style={{ width: `${Math.round(bossFrame.encounterProgress * 100)}%` }} />
+          <small>{Math.ceil(bossFrame.secondsRemaining)}s SURVIVE</small>
+        </div>
+      )}
 
       <div className="controls-hint"><span>← →</span> SWITCH <span>SPACE</span> JUMP <span>F</span> FULLSCREEN</div>
 
@@ -2191,7 +2414,7 @@ function App() {
         <div className="mutation-tag"><i className="mutation-eye-icon" /> MUTATION {String(hud.mutation).padStart(2, '0')} ACTIVE</div>
       )}
 
-      {hud.mode === 'running' && (
+      {hud.mode === 'running' && !model.dailyComplete && (
         <nav className="touch-controls" aria-label="Runner controls" onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
           <button type="button" aria-label="Move left" onPointerDown={() => moveLane(-1)}><span>←</span><small>LEFT</small></button>
           <button type="button" className="jump-control" aria-label="Jump" onPointerDown={jump}><span>↑</span><small>JUMP</small></button>
@@ -2205,6 +2428,31 @@ function App() {
         <section className="death-overlay death-moment">
           <div className="death-kicker">{hud.deathCause ? hud.deathCause.replaceAll('_', ' ').toUpperCase() : 'THREAD BROKEN'}</div>
           <h1>THE RUN<br />REMEMBERS.</h1>
+        </section>
+      )}
+
+      {appView === 'playing' && model.bossStarted && bossFrame.stage === 'intro' && (
+        <section className="boss-intro" aria-label="Boss encounter">
+          <span>DAILY THREAD // FINAL PRESSURE</span>
+          <h2>THE WATCHING THREAD</h2>
+        </section>
+      )}
+
+      {appView === 'playing' && model.dailyComplete && (
+        <section className="completion-overlay" data-testid="daily-complete">
+          <div className="completion-mark" aria-hidden="true"><i /><i /><i /></div>
+          <div className="eyebrow">DAILY RUN COMPLETE // {formatRunDate(dailyConfig.date)}</div>
+          <h1>THREAD<br />SURVIVED.</h1>
+          <p>The collapse could not rewrite you today.</p>
+          <div className="completion-stats">
+            <span><small>DEPTH</small>{Math.floor(model.distance)}</span>
+            <span><small>ECHO</small>{model.echoesCollected}</span>
+            <span><small>NEAR MISS</small>{model.nearMisses}</span>
+          </div>
+          <div className="reveal-actions">
+            <button type="button" className="secondary-action" onClick={() => openMemory('today')}>OPEN MEMORY</button>
+            <button type="button" className="primary-action" onClick={doRestart}>RUN AGAIN <span>↵</span></button>
+          </div>
         </section>
       )}
 

@@ -17,6 +17,8 @@ import {
   laneFloatToX,
 } from '../src/game/collision'
 import { createLocalPlatform, MemoryStorage } from '../src/platform/localPlatform'
+import { runPhaseDirectorSelfTest } from '../src/experience/runPhases.selftest'
+import { runBossDirectorSelfTest } from '../src/boss/bossDirector.selftest'
 
 function testDirector() {
   const result = runDirectorSelfTest()
@@ -188,12 +190,31 @@ async function testPlatformFallback() {
   return 'mock comments / vote snapshot / tomorrow config'
 }
 
+function testRunPhases() {
+  const result = runPhaseDirectorSelfTest()
+  assert.equal(result.ok, true, result.problems.join('\n'))
+  assert.equal(result.checkedSeeds, 5)
+  assert.ok(result.checkedSnapshots > 100)
+  return `${result.checkedSeeds} seeds / ${result.checkedSnapshots} distance snapshots`
+}
+
+function testBossDirector() {
+  const result = runBossDirectorSelfTest()
+  assert.equal(result.ok, true, result.problems.join('\n'))
+  assert.equal(result.checkedSeeds, 5)
+  assert.equal(result.checkedAttacks, 15)
+  assert.equal(result.checkedWindows, 40)
+  return `${result.checkedSeeds} seeds / ${result.checkedAttacks} attacks / ${result.checkedWindows} safe windows`
+}
+
 const results = [
   ['director', testDirector()],
   ['collision', testCollisionFairness()],
   ['community', testCommunityDomain()],
   ['profile', testProfileDomain()],
   ['platform', await testPlatformFallback()],
+  ['run phases', testRunPhases()],
+  ['boss director', testBossDirector()],
 ]
 
 for (const [name, detail] of results) console.log(`PASS ${name}: ${detail}`)

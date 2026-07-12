@@ -193,3 +193,11 @@ Fresh rendered inspection was completed before editing on `completion/showcase-p
 - All unlocked mutations now remain visible during gameplay. Alien Eyes, Cat Scratch, Reply Burn, Thread Fracture, Echo Core, and Halo each have bounded visual changes across depths 1–5.
 - Rendered QA exercised rapid left/right reversals, airborne jump, shield, and a six-mutation depth-5 profile at 1280×720 with no observed console/page errors. The lane spring is now critically damped and snaps only inside a visually negligible final tolerance.
 - `npm run check` passed lint, typecheck, seven domain-test groups, and production build. Checkpoint build: 1,190.93 kB JavaScript / 336.68 kB gzip; the existing chunk warning remains.
+
+### Signature experience checkpoint 2 — 2026-07-13
+- Added deterministic Calm, Pressure, and Collapse phase boundaries derived from the daily seed. Reused tunnel geometry now increases comment/thread density, lighting reactivity, structural lean, fracture marks, and distant boss presence without loading a second scene.
+- Added the 17.4-second Watching Thread survival climax: a geometry-only thread/comment eye, Gaze Sweep, Thread Grab, and Collapse Pattern. Every window has one tested safe lane; attack ordering and support-hazard vocabulary are deterministic.
+- Rendered comparison at 1280×720 verified that all three phases are identifiable from paused gameplay. The boss introduction, gaze telegraph, cyan safe-route language, and completion composition were visually inspected with no observed console or page errors.
+- Browser gameplay QA found and fixed an attack-window fairness regression: safe-lane changes now grant a 0.48-second reaction interval before collision authority activates. A lane-input bot then survived all three attacks and reached `THREAD SURVIVED` with `dailyComplete: true`.
+- Added a real Daily Run completion overlay with score context, Memory access, and replay. The normal obstacle pool retires before the boss and is not recycled during the encounter.
+- `npm test`, `npm run typecheck`, and `npm run lint` passed after integration; the required full pre-commit check is recorded with the checkpoint commit.
