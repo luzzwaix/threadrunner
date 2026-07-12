@@ -918,11 +918,14 @@ function Runner({ model, presentation = 'run', selectedMutationId }: { model: Ga
 
     const tailLag = -visualLean * 0.72 - visualSwitch * 0.16
     tailBase.current.rotation.z = THREE.MathUtils.damp(tailBase.current.rotation.z, 1.16 + tailLag + stride * 0.04 + deathProgress * collisionSide * 0.4, 6, dt)
-    tailBase.current.rotation.x = THREE.MathUtils.damp(tailBase.current.rotation.x, -0.34 + (grounded ? 0 : 0.34) - landing * 0.18, 7, dt)
+    tailBase.current.rotation.x = THREE.MathUtils.damp(tailBase.current.rotation.x, -0.62 + (grounded ? 0 : 0.38) - landing * 0.18, 7, dt)
+    tailBase.current.rotation.y = THREE.MathUtils.damp(tailBase.current.rotation.y, 0.48 - visualLean * 0.12, 6, dt)
     tailMid.current.rotation.z = THREE.MathUtils.damp(tailMid.current.rotation.z, 0.34 + tailLag * 0.58 - stride * 0.06, 5, dt)
-    tailMid.current.rotation.x = THREE.MathUtils.damp(tailMid.current.rotation.x, -0.14 + (grounded ? 0 : 0.14), 5, dt)
+    tailMid.current.rotation.x = THREE.MathUtils.damp(tailMid.current.rotation.x, -0.22 + (grounded ? 0 : 0.16), 5, dt)
+    tailMid.current.rotation.y = THREE.MathUtils.damp(tailMid.current.rotation.y, 0.15, 5, dt)
     tailTip.current.rotation.z = THREE.MathUtils.damp(tailTip.current.rotation.z, 0.3 + tailLag * 0.4 + stride * 0.08, 4.5, dt)
-    tailTip.current.rotation.x = THREE.MathUtils.damp(tailTip.current.rotation.x, -0.1 + landing * 0.08, 4.5, dt)
+    tailTip.current.rotation.x = THREE.MathUtils.damp(tailTip.current.rotation.x, -0.14 + landing * 0.08, 4.5, dt)
+    tailTip.current.rotation.y = THREE.MathUtils.damp(tailTip.current.rotation.y, 0.12, 4.5, dt)
 
     const blink = Math.pow(Math.max(0, Math.sin(state.clock.elapsedTime * 0.72 + 1.8)), 28)
     eyes.current.scale.x = THREE.MathUtils.damp(eyes.current.scale.x, alienActive ? 1 + model.mutationPulse * 0.16 : 1, 20, dt)
