@@ -780,41 +780,50 @@ function TunnelArchitecture() {
 }
 
 const MUTATION_FOCUS_POSITIONS: Record<MutationId, [number, number, number]> = {
-  'alien-eyes': [0, 1.18, 0.82],
-  'reply-burn': [0.42, 1.22, 0.76],
-  'cat-scratch': [-0.36, 1.15, 0.78],
-  'thread-fracture': [0.08, 1.08, 0.8],
-  'echo-core': [0, 1.12, 0.84],
-  'wholesome-halo': [0, 2.32, 0.2],
+  'alien-eyes': [0, 1.66, -0.6],
+  'reply-burn': [-0.34, 1.1, 0.5],
+  'cat-scratch': [0.34, 1.05, 0.52],
+  'thread-fracture': [0.42, 0.84, 0.46],
+  'echo-core': [0, 0.96, 0.56],
+  'wholesome-halo': [0, 2.18, 0],
 }
 
 function Runner({ model, presentation = 'run', selectedMutationId }: { model: GameModel; presentation?: ScenePresentation; selectedMutationId?: MutationId | null }) {
   const root = useRef<THREE.Group>(null)
   const torso = useRef<THREE.Group>(null)
+  const hips = useRef<THREE.Group>(null)
   const head = useRef<THREE.Group>(null)
   const cloak = useRef<THREE.Group>(null)
   const leftArm = useRef<THREE.Group>(null)
   const rightArm = useRef<THREE.Group>(null)
+  const leftForearm = useRef<THREE.Group>(null)
+  const rightForearm = useRef<THREE.Group>(null)
   const leftLeg = useRef<THREE.Group>(null)
   const rightLeg = useRef<THREE.Group>(null)
+  const leftFoot = useRef<THREE.Group>(null)
+  const rightFoot = useRef<THREE.Group>(null)
   const leftScarf = useRef<THREE.Group>(null)
   const rightScarf = useRef<THREE.Group>(null)
+  const tailBase = useRef<THREE.Group>(null)
+  const tailMid = useRef<THREE.Group>(null)
+  const tailTip = useRef<THREE.Group>(null)
+  const eyes = useRef<THREE.Group>(null)
   const core = useRef<THREE.Group>(null)
   const mutationCore = useRef<THREE.Group>(null)
   const mutationFocus = useRef<THREE.Group>(null)
   const alienDepthScale = 1 + Math.min(4, Math.max(1, model.mutationDepths['alien-eyes'] ?? 1) - 1) * 0.055
 
   useFrame((state, dt) => {
-    if (!root.current || !torso.current || !head.current || !cloak.current || !leftArm.current || !rightArm.current || !leftLeg.current || !rightLeg.current || !leftScarf.current || !rightScarf.current || !core.current) return
+    if (!root.current || !torso.current || !hips.current || !head.current || !cloak.current || !leftArm.current || !rightArm.current || !leftForearm.current || !rightForearm.current || !leftLeg.current || !rightLeg.current || !leftFoot.current || !rightFoot.current || !leftScarf.current || !rightScarf.current || !tailBase.current || !tailMid.current || !tailTip.current || !eyes.current || !core.current) return
     const showcase = presentation !== 'run'
     const running = !showcase && model.mode === 'running'
     const grounded = model.jumpY <= 0.001
-    const phase = model.distance * 1.58
+    const phase = model.distance * (1.5 + Math.min(0.34, model.speed * 0.012))
     const runWeight = running ? (grounded ? 1 : 0.32) : 0
     const stride = Math.sin(phase) * runWeight
     const bob = running && grounded
-      ? Math.abs(Math.sin(phase)) * 0.07
-      : showcase ? Math.sin(state.clock.elapsedTime * 2.1) * 0.025 : 0
+      ? Math.abs(Math.sin(phase * 2)) * 0.042
+      : showcase ? Math.sin(state.clock.elapsedTime * 1.7) * 0.018 : 0
     const deathProgress = !showcase && (model.mode === 'dying' || model.mode === 'dead')
       ? THREE.MathUtils.clamp(1 - model.deathTimer / 0.82, 0, 1)
       : 0
@@ -826,12 +835,13 @@ function Runner({ model, presentation = 'run', selectedMutationId }: { model: Ga
     const recovery = model.restartPulse
     const airborneStretch = model.jumpY > 0 ? Math.min(0.14, Math.abs(model.jumpV) * 0.012) : 0
     const squash = landing * 0.17 + takeoff * 0.08
-    const baseScale = presentation === 'memory' ? 0.88 : presentation === 'reveal' ? 0.82 : 0.67
+    const baseScale = presentation === 'memory' ? 0.92 : presentation === 'reveal' ? 0.86 : 0.7
+    const collisionSide = Math.sign(model.deathFocusX - model.playerX) || 1
 
-    root.current.position.set(model.playerX, 0.3 + model.jumpY + bob - deathProgress * 0.22, PLAYER_Z)
-    root.current.rotation.z = showcase ? 0 : model.lean + deathProgress * 0.72 - nearMissReact * 0.16 * (model.switchDirection || 1)
-    root.current.rotation.x = showcase ? 0 : deathProgress * 1.16 + (running ? Math.sin(phase) * 0.025 : 0) - recovery * 0.12
-    if (presentation === 'memory') root.current.rotation.y = 0.5 + Math.sin(state.clock.elapsedTime * 0.28) * 0.16
+    root.current.position.set(model.playerX, 0.22 + model.jumpY + bob - deathProgress * 0.18, PLAYER_Z)
+    root.current.rotation.z = showcase ? 0 : model.lean + deathProgress * 0.86 * collisionSide - nearMissReact * 0.13 * (model.switchDirection || 1)
+    root.current.rotation.x = showcase ? 0 : deathProgress * 1.04 + (running ? Math.sin(phase * 2) * 0.018 : 0) - recovery * 0.1
+    if (presentation === 'memory') root.current.rotation.y = 2.48 + Math.sin(state.clock.elapsedTime * 0.24) * 0.18
     else if (presentation === 'reveal') root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, -0.34, 5, dt)
     else if (presentation === 'idle') root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, 0.18, 5, dt)
     else root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, switchAnticipation * 0.13 + nearMissReact * 0.09, 11, dt)
@@ -841,28 +851,44 @@ function Runner({ model, presentation = 'run', selectedMutationId }: { model: Ga
       baseScale / Math.sqrt(1 + airborneStretch),
     )
 
-    torso.current.rotation.y = THREE.MathUtils.damp(torso.current.rotation.y, stride * 0.11 + switchAnticipation * 0.18, 14, dt)
-    torso.current.rotation.z = THREE.MathUtils.damp(torso.current.rotation.z, -model.lean * 0.24, 14, dt)
-    torso.current.rotation.x = THREE.MathUtils.damp(torso.current.rotation.x, pickupReact * -0.11 + (grounded ? 0 : -0.08), 12, dt)
-    head.current.rotation.y = THREE.MathUtils.damp(head.current.rotation.y, -stride * 0.065 - switchAnticipation * 0.12 - nearMissReact * 0.16, 13, dt)
-    head.current.rotation.x = THREE.MathUtils.damp(head.current.rotation.x, grounded ? pickupReact * -0.12 : -0.16, 12, dt)
-    cloak.current.rotation.y = THREE.MathUtils.damp(cloak.current.rotation.y, -model.lean * 0.7, 8, dt)
-    cloak.current.rotation.x = THREE.MathUtils.damp(cloak.current.rotation.x, -0.08 - Math.abs(stride) * 0.035, 8, dt)
+    torso.current.rotation.y = THREE.MathUtils.damp(torso.current.rotation.y, stride * 0.1 + switchAnticipation * 0.16, 14, dt)
+    torso.current.rotation.z = THREE.MathUtils.damp(torso.current.rotation.z, -model.lean * 0.2, 14, dt)
+    torso.current.rotation.x = THREE.MathUtils.damp(torso.current.rotation.x, pickupReact * -0.08 + (grounded ? 0 : -0.07), 12, dt)
+    hips.current.rotation.y = THREE.MathUtils.damp(hips.current.rotation.y, -stride * 0.1 + switchAnticipation * 0.1, 15, dt)
+    hips.current.rotation.z = THREE.MathUtils.damp(hips.current.rotation.z, -model.lean * 0.12 + landing * collisionSide * 0.025, 14, dt)
+    head.current.rotation.y = THREE.MathUtils.damp(head.current.rotation.y, -stride * 0.055 - switchAnticipation * 0.1 - nearMissReact * 0.13, 13, dt)
+    head.current.rotation.x = THREE.MathUtils.damp(head.current.rotation.x, grounded ? pickupReact * -0.08 : -0.13, 12, dt)
+    head.current.rotation.z = THREE.MathUtils.damp(head.current.rotation.z, nearMissReact * 0.08 * (model.switchDirection || 1), 12, dt)
+    cloak.current.rotation.y = THREE.MathUtils.damp(cloak.current.rotation.y, -model.lean * 0.45, 8, dt)
+    cloak.current.rotation.x = THREE.MathUtils.damp(cloak.current.rotation.x, -0.03 - Math.abs(stride) * 0.025 + (grounded ? 0 : 0.08), 8, dt)
 
     const airbornePose = grounded ? 0 : 0.34
-    leftArm.current.rotation.x = THREE.MathUtils.damp(leftArm.current.rotation.x, -stride * 0.72 - airbornePose, 15, dt)
-    rightArm.current.rotation.x = THREE.MathUtils.damp(rightArm.current.rotation.x, stride * 0.72 - airbornePose, 15, dt)
-    leftArm.current.rotation.z = THREE.MathUtils.damp(leftArm.current.rotation.z, 0.16 + deathProgress * 0.9, 12, dt)
-    rightArm.current.rotation.z = THREE.MathUtils.damp(rightArm.current.rotation.z, -0.16 - deathProgress * 0.9, 12, dt)
-    leftLeg.current.rotation.x = THREE.MathUtils.damp(leftLeg.current.rotation.x, stride * 0.82 + airbornePose * 0.55, 16, dt)
-    rightLeg.current.rotation.x = THREE.MathUtils.damp(rightLeg.current.rotation.x, -stride * 0.82 + airbornePose * 0.55, 16, dt)
-    leftLeg.current.rotation.z = THREE.MathUtils.damp(leftLeg.current.rotation.z, 0.08 + deathProgress * 0.35, 12, dt)
-    rightLeg.current.rotation.z = THREE.MathUtils.damp(rightLeg.current.rotation.z, -0.08 - deathProgress * 0.35, 12, dt)
+    leftArm.current.rotation.x = THREE.MathUtils.damp(leftArm.current.rotation.x, -stride * 0.76 - airbornePose, 15, dt)
+    rightArm.current.rotation.x = THREE.MathUtils.damp(rightArm.current.rotation.x, stride * 0.76 - airbornePose, 15, dt)
+    leftArm.current.rotation.z = THREE.MathUtils.damp(leftArm.current.rotation.z, 0.12 + deathProgress * 0.72, 12, dt)
+    rightArm.current.rotation.z = THREE.MathUtils.damp(rightArm.current.rotation.z, -0.12 - deathProgress * 0.72, 12, dt)
+    leftForearm.current.rotation.x = THREE.MathUtils.damp(leftForearm.current.rotation.x, -0.38 - Math.max(0, stride) * 0.22 + airbornePose * 0.4, 14, dt)
+    rightForearm.current.rotation.x = THREE.MathUtils.damp(rightForearm.current.rotation.x, -0.38 + Math.min(0, stride) * 0.22 + airbornePose * 0.4, 14, dt)
+    leftLeg.current.rotation.x = THREE.MathUtils.damp(leftLeg.current.rotation.x, stride * 0.86 + airbornePose * 0.5, 16, dt)
+    rightLeg.current.rotation.x = THREE.MathUtils.damp(rightLeg.current.rotation.x, -stride * 0.86 + airbornePose * 0.5, 16, dt)
+    leftLeg.current.rotation.z = THREE.MathUtils.damp(leftLeg.current.rotation.z, 0.055 + deathProgress * 0.3, 12, dt)
+    rightLeg.current.rotation.z = THREE.MathUtils.damp(rightLeg.current.rotation.z, -0.055 - deathProgress * 0.3, 12, dt)
+    leftFoot.current.rotation.x = THREE.MathUtils.damp(leftFoot.current.rotation.x, grounded ? -Math.max(0, stride) * 0.34 + landing * 0.18 : -0.38, 16, dt)
+    rightFoot.current.rotation.x = THREE.MathUtils.damp(rightFoot.current.rotation.x, grounded ? Math.min(0, stride) * 0.34 + landing * 0.18 : -0.38, 16, dt)
 
-    leftScarf.current.rotation.z = THREE.MathUtils.damp(leftScarf.current.rotation.z, 0.28 + stride * 0.09 - model.lean * 0.55, 7, dt)
-    rightScarf.current.rotation.z = THREE.MathUtils.damp(rightScarf.current.rotation.z, -0.28 - stride * 0.11 - model.lean * 0.55, 7, dt)
-    leftScarf.current.rotation.x = -0.22 + Math.sin(state.clock.elapsedTime * 7.5) * 0.035
-    rightScarf.current.rotation.x = -0.28 + Math.sin(state.clock.elapsedTime * 7.5 + 1.2) * 0.045
+    leftScarf.current.rotation.z = THREE.MathUtils.damp(leftScarf.current.rotation.z, -0.2 + stride * 0.045 - model.lean * 0.42 - switchAnticipation * 0.1, 7, dt)
+    rightScarf.current.rotation.z = THREE.MathUtils.damp(rightScarf.current.rotation.z, 0.18 - stride * 0.055 - model.lean * 0.42 - switchAnticipation * 0.1, 7, dt)
+    leftScarf.current.rotation.x = THREE.MathUtils.damp(leftScarf.current.rotation.x, -0.18 + Math.abs(model.laneV) * 0.018 + (grounded ? 0 : 0.22) - landing * 0.24, 7, dt)
+    rightScarf.current.rotation.x = THREE.MathUtils.damp(rightScarf.current.rotation.x, -0.24 + Math.abs(model.laneV) * 0.02 + (grounded ? 0 : 0.25) - landing * 0.28, 7, dt)
+
+    const tailLag = -model.lean * 0.72 - switchAnticipation * 0.16
+    tailBase.current.rotation.z = THREE.MathUtils.damp(tailBase.current.rotation.z, 1.02 + tailLag + stride * 0.055 + deathProgress * collisionSide * 0.4, 6, dt)
+    tailBase.current.rotation.x = THREE.MathUtils.damp(tailBase.current.rotation.x, -0.08 + (grounded ? 0 : 0.3) - landing * 0.2, 7, dt)
+    tailMid.current.rotation.z = THREE.MathUtils.damp(tailMid.current.rotation.z, 0.28 + tailLag * 0.55 - stride * 0.08, 5, dt)
+    tailTip.current.rotation.z = THREE.MathUtils.damp(tailTip.current.rotation.z, 0.22 + tailLag * 0.38 + stride * 0.11, 4.5, dt)
+
+    const blink = Math.pow(Math.max(0, Math.sin(state.clock.elapsedTime * 0.72 + 1.8)), 28)
+    eyes.current.scale.y = THREE.MathUtils.damp(eyes.current.scale.y, 1 - blink * 0.84, 24, dt)
 
     const corePulse = 1 + pickupReact * 0.35 + model.mutationPulse * 0.42 + model.shieldPulse * 0.28 + model.distortion * 0.08 + Math.sin(state.clock.elapsedTime * 5) * 0.035
     core.current.scale.setScalar(corePulse)
@@ -870,7 +896,7 @@ function Runner({ model, presentation = 'run', selectedMutationId }: { model: Ga
     if (mutationCore.current) {
       const mutationScale = 1 + model.mutationPulse * 0.52 + Math.sin(state.clock.elapsedTime * 4.2) * 0.07
       mutationCore.current.scale.setScalar(mutationScale * alienDepthScale)
-      mutationCore.current.rotation.z = -state.clock.elapsedTime * 0.32
+      mutationCore.current.rotation.z = THREE.MathUtils.damp(mutationCore.current.rotation.z, 0, 12, dt)
     }
     if (mutationFocus.current) {
       mutationFocus.current.rotation.y = state.clock.elapsedTime * 0.72
@@ -885,194 +911,307 @@ function Runner({ model, presentation = 'run', selectedMutationId }: { model: Ga
   const mutated = model.mutationIds.length > 0
   return (
     <group ref={root}>
-      <group ref={cloak} position={[0, 0.84, 0]}>
-        <mesh rotation={[0, 0, Math.PI]} scale={[0.95, 1, 0.42]} castShadow>
-          <coneGeometry args={[0.62, 1.12, 5]} />
-          <meshStandardMaterial color={mutated ? '#34306f' : '#173a5a'} emissive={mutated ? '#251256' : '#0b2339'} emissiveIntensity={0.62} roughness={0.58} />
+      <group ref={cloak} position={[0, 1.02, 0.24]}>
+        <mesh scale={[0.7, 0.58, 0.22]} castShadow>
+          <dodecahedronGeometry args={[0.72, 0]} />
+          <meshStandardMaterial color={mutated ? '#2d2a61' : '#1b2946'} emissive={mutated ? '#17143e' : '#0b172b'} emissiveIntensity={0.34} metalness={0.18} roughness={0.64} />
+        </mesh>
+        <mesh position={[0, -0.42, 0.01]} scale={[0.5, 0.38, 0.18]} castShadow>
+          <dodecahedronGeometry args={[0.62, 0]} />
+          <meshStandardMaterial color="#202448" emissive="#10152f" emissiveIntensity={0.28} roughness={0.68} />
         </mesh>
       </group>
 
       <group ref={torso}>
-        <mesh position={[0, 0.9, 0]} scale={[0.74, 0.84, 0.58]} castShadow>
-          <dodecahedronGeometry args={[0.72, 1]} />
-          <meshStandardMaterial color={mutated ? '#3d347c' : '#183f60'} emissive={mutated ? '#26175e' : '#0d293f'} emissiveIntensity={0.58} roughness={0.46} />
+        <mesh position={[0, 0.96, 0]} scale={[0.66, 0.74, 0.48]} castShadow>
+          <dodecahedronGeometry args={[0.72, 0]} />
+          <meshStandardMaterial color={mutated ? '#302c65' : '#202b4c'} emissive={mutated ? '#171440' : '#0c1930'} emissiveIntensity={0.38} metalness={0.16} roughness={0.58} />
         </mesh>
-        {[-0.49, 0.49].map((x) => (
-          <mesh key={x} position={[x, 1.08, 0.05]} rotation={[0, 0, x < 0 ? -0.72 : 0.72]} scale={[0.52, 0.32, 0.45]} castShadow>
-            <octahedronGeometry args={[0.42, 0]} />
-            <meshStandardMaterial color="#285b7d" emissive="#102e4b" emissiveIntensity={0.72} roughness={0.4} />
+        <mesh position={[0, 0.57, -0.02]} scale={[0.5, 0.48, 0.42]} castShadow>
+          <dodecahedronGeometry args={[0.62, 0]} />
+          <meshStandardMaterial color="#242750" emissive="#111633" emissiveIntensity={0.32} roughness={0.62} />
+        </mesh>
+        {[-0.47, 0.47].map((x) => (
+          <mesh key={x} position={[x, 1.08, -0.01]} rotation={[0, 0, x < 0 ? -0.58 : 0.58]} scale={[0.42, 0.3, 0.38]} castShadow>
+            <dodecahedronGeometry args={[0.42, 0]} />
+            <meshStandardMaterial color="#303866" emissive="#151b3e" emissiveIntensity={0.35} metalness={0.22} roughness={0.5} />
           </mesh>
         ))}
       </group>
 
-      <group ref={head} position={[0, 1.55, -0.02]}>
-        <mesh scale={[1.02, 0.9, 0.8]} castShadow>
-          <icosahedronGeometry args={[0.68, 1]} />
-          <meshStandardMaterial color={mutated ? '#55439b' : '#275b82'} emissive={mutated ? '#331a77' : '#102f4a'} emissiveIntensity={0.66} roughness={0.38} />
+      <group ref={hips} position={[0, 0.42, 0]}>
+        <mesh scale={[0.55, 0.32, 0.44]} castShadow>
+          <dodecahedronGeometry args={[0.6, 0]} />
+          <meshStandardMaterial color="#202347" emissive="#0e132d" emissiveIntensity={0.28} roughness={0.66} />
         </mesh>
-        {[-0.42, 0.42].map((x) => (
-          <mesh key={x} position={[x, 0.48, 0.02]} rotation={[0.05, 0, x < 0 ? -0.24 : 0.24]} castShadow>
-            <coneGeometry args={[0.2, 0.58, 5]} />
-            <meshStandardMaterial color={mutated ? '#7b52c2' : '#32769c'} emissive={mutated ? '#40178b' : '#123c5e'} emissiveIntensity={0.75} />
-          </mesh>
-        ))}
-        <mesh position={[0, 0.02, 0.64]} rotation={[0, 0, Math.PI / 4]} scale={[0.45, 0.45, 0.18]}>
-          <octahedronGeometry args={[0.28, 0]} />
-          <meshStandardMaterial color="#6feeff" emissive="#20cfe9" emissiveIntensity={1.5} toneMapped={false} />
+        <mesh position={[0, 0.03, 0.36]} scale={[0.32, 0.18, 0.12]}>
+          <dodecahedronGeometry args={[0.5, 0]} />
+          <meshStandardMaterial color="#32406a" emissive="#11223b" emissiveIntensity={0.42} roughness={0.5} />
         </mesh>
       </group>
 
-      <mesh position={[0, 1.3, 0.24]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <torusGeometry args={[0.46, 0.12, 8, 24]} />
-        <meshStandardMaterial color="#ff4a68" emissive="#8b1639" emissiveIntensity={0.7} roughness={0.48} />
+      <group ref={head} position={[0, 1.58, -0.03]}>
+        <mesh scale={[0.84, 0.76, 0.68]} castShadow>
+          <dodecahedronGeometry args={[0.7, 0]} />
+          <meshStandardMaterial color={mutated ? '#39336f' : '#273354'} emissive={mutated ? '#1d174d' : '#101c36'} emissiveIntensity={0.42} metalness={0.12} roughness={0.54} />
+        </mesh>
+        {[-0.37, 0.37].map((x, index) => (
+          <mesh key={x} position={[x, index ? 0.46 : 0.43, -0.01]} rotation={[0.04, 0, x < 0 ? -0.2 : 0.24]} scale={index ? [1, 1.08, 1] : [0.92, 1, 1]} castShadow>
+            <coneGeometry args={[0.2, 0.54, 4]} />
+            <meshStandardMaterial color={mutated ? '#514485' : '#33466c'} emissive={mutated ? '#26175e' : '#152641'} emissiveIntensity={0.46} metalness={0.12} roughness={0.55} />
+          </mesh>
+        ))}
+        <mesh position={[0, -0.16, -0.51]} scale={[0.52, 0.28, 0.18]} castShadow>
+          <dodecahedronGeometry args={[0.52, 0]} />
+          <meshStandardMaterial color="#252949" emissive="#11142b" emissiveIntensity={0.32} roughness={0.62} />
+        </mesh>
+        <group ref={eyes} position={[0, 0.07, -0.58]}>
+          {[-0.23, 0.23].map((x) => (
+            <group key={x} position={[x, 0, 0]} rotation={[0, 0, x < 0 ? 0.08 : -0.08]}>
+              <mesh scale={[0.18, 0.07, 0.045]}>
+                <octahedronGeometry args={[1, 0]} />
+                <meshStandardMaterial color="#83f4ff" emissive="#27c9e6" emissiveIntensity={1.45} toneMapped={false} />
+              </mesh>
+              <mesh position={[0, 0, -0.045]} scale={[0.026, 0.085, 0.025]}>
+                <boxGeometry args={[1, 1, 1]} />
+                <meshBasicMaterial color="#090b19" />
+              </mesh>
+            </group>
+          ))}
+        </group>
+        <mesh position={[0, 0.02, 0.53]} rotation={[0, 0, Math.PI / 4]} scale={[0.18, 0.18, 0.08]}>
+          <octahedronGeometry args={[1, 0]} />
+          <meshStandardMaterial color="#66e9f5" emissive="#1ab8ce" emissiveIntensity={1.05} toneMapped={false} />
+        </mesh>
+      </group>
+
+      <mesh position={[0, 1.31, 0.02]} castShadow>
+        <cylinderGeometry args={[0.47, 0.52, 0.2, 6]} />
+        <meshStandardMaterial color="#a9344e" emissive="#55162e" emissiveIntensity={0.42} metalness={0.12} roughness={0.58} />
       </mesh>
-      <group ref={leftScarf} position={[-0.28, 1.27, 0.3]}>
-        <mesh position={[0, -0.46, 0.18]} rotation={[0, 0, Math.PI]} scale={[1, 1, 0.34]} castShadow>
-          <coneGeometry args={[0.2, 0.94, 3]} />
-          <meshStandardMaterial color="#ff6a43" emissive="#98252a" emissiveIntensity={0.62} roughness={0.5} />
+      <mesh position={[0, 1.3, 0.42]} scale={[0.22, 0.18, 0.16]} castShadow>
+        <dodecahedronGeometry args={[0.52, 0]} />
+        <meshStandardMaterial color="#d55342" emissive="#70232d" emissiveIntensity={0.52} roughness={0.52} />
+      </mesh>
+      <group ref={leftScarf} position={[-0.22, 1.25, 0.43]}>
+        <mesh position={[0, -0.28, 0.13]} rotation={[-0.3, 0, 0.08]} castShadow>
+          <boxGeometry args={[0.12, 0.5, 0.075]} />
+          <meshStandardMaterial color="#bd493e" emissive="#60212b" emissiveIntensity={0.38} roughness={0.6} />
+        </mesh>
+        <mesh position={[-0.02, -0.61, 0.32]} rotation={[-0.5, 0, 0.06]} castShadow>
+          <boxGeometry args={[0.1, 0.36, 0.065]} />
+          <meshStandardMaterial color="#a9364b" emissive="#54182e" emissiveIntensity={0.35} roughness={0.62} />
         </mesh>
       </group>
-      <group ref={rightScarf} position={[0.28, 1.27, 0.32]}>
-        <mesh position={[0, -0.5, 0.2]} rotation={[0, 0, Math.PI]} scale={[0.9, 1.12, 0.32]} castShadow>
-          <coneGeometry args={[0.19, 0.98, 3]} />
-          <meshStandardMaterial color="#ef2f72" emissive="#7f1749" emissiveIntensity={0.74} roughness={0.48} />
+      <group ref={rightScarf} position={[0.22, 1.24, 0.44]}>
+        <mesh position={[0.01, -0.31, 0.16]} rotation={[-0.34, 0, -0.08]} castShadow>
+          <boxGeometry args={[0.11, 0.53, 0.075]} />
+          <meshStandardMaterial color="#a92c50" emissive="#54142e" emissiveIntensity={0.4} roughness={0.6} />
         </mesh>
-      </group>
-
-      <group ref={leftArm} position={[-0.56, 1.08, 0]}>
-        <mesh position={[0, -0.34, 0]} castShadow>
-          <capsuleGeometry args={[0.13, 0.48, 5, 8]} />
-          <meshStandardMaterial color="#214c6d" emissive="#0c253b" emissiveIntensity={0.5} roughness={0.52} />
-        </mesh>
-      </group>
-      <group ref={rightArm} position={[0.56, 1.08, 0]}>
-        <mesh position={[0, -0.34, 0]} castShadow>
-          <capsuleGeometry args={[0.13, 0.48, 5, 8]} />
-          <meshStandardMaterial color="#214c6d" emissive="#0c253b" emissiveIntensity={0.5} roughness={0.52} />
-        </mesh>
-      </group>
-      <group ref={leftLeg} position={[-0.31, 0.48, 0]}>
-        <mesh position={[0, -0.36, 0]} castShadow>
-          <capsuleGeometry args={[0.16, 0.58, 5, 8]} />
-          <meshStandardMaterial color="#173a5a" emissive="#0a2035" emissiveIntensity={0.48} roughness={0.56} />
-        </mesh>
-        <mesh position={[0, -0.72, 0.12]} scale={[0.34, 0.2, 0.5]} castShadow>
-          <dodecahedronGeometry args={[0.46, 0]} />
-          <meshStandardMaterial color="#122e4a" roughness={0.62} />
-        </mesh>
-      </group>
-      <group ref={rightLeg} position={[0.31, 0.48, 0]}>
-        <mesh position={[0, -0.36, 0]} castShadow>
-          <capsuleGeometry args={[0.16, 0.58, 5, 8]} />
-          <meshStandardMaterial color="#173a5a" emissive="#0a2035" emissiveIntensity={0.48} roughness={0.56} />
-        </mesh>
-        <mesh position={[0, -0.72, 0.12]} scale={[0.34, 0.2, 0.5]} castShadow>
-          <dodecahedronGeometry args={[0.46, 0]} />
-          <meshStandardMaterial color="#122e4a" roughness={0.62} />
+        <mesh position={[0.03, -0.67, 0.37]} rotation={[-0.54, 0, -0.05]} castShadow>
+          <coneGeometry args={[0.075, 0.34, 3]} />
+          <meshStandardMaterial color="#b33350" emissive="#5d1732" emissiveIntensity={0.38} roughness={0.6} />
         </mesh>
       </group>
 
-      <group ref={core} position={[0, 1.12, 0.62]}>
-        <mesh rotation={[0, 0, Math.PI / 4]}>
-          <octahedronGeometry args={[0.26, 0]} />
-          <meshStandardMaterial color="#96fbff" emissive="#22d9f5" emissiveIntensity={2.4} toneMapped={false} />
+      <group ref={leftArm} position={[-0.5, 1.08, -0.01]}>
+        <mesh position={[0, -0.06, 0]} scale={[0.34, 0.28, 0.34]} castShadow>
+          <dodecahedronGeometry args={[0.42, 0]} />
+          <meshStandardMaterial color="#30365f" emissive="#151a39" emissiveIntensity={0.32} roughness={0.56} />
         </mesh>
-        <mesh position={[0, -0.39, 0]} rotation={[0, 0, Math.PI / 4]} scale={0.58}>
-          <octahedronGeometry args={[0.25, 0]} />
-          <meshStandardMaterial color="#59eaff" emissive="#1dc7e8" emissiveIntensity={2.1} toneMapped={false} />
+        <mesh position={[0, -0.31, 0]} castShadow>
+          <capsuleGeometry args={[0.14, 0.36, 4, 7]} />
+          <meshStandardMaterial color="#252b50" emissive="#111733" emissiveIntensity={0.3} roughness={0.62} />
         </mesh>
-        <pointLight color="#43e9ff" intensity={2.1} distance={3.1} />
+        <group ref={leftForearm} position={[0, -0.55, 0]}>
+          <mesh position={[0, -0.18, 0]} castShadow>
+            <capsuleGeometry args={[0.12, 0.26, 4, 7]} />
+            <meshStandardMaterial color="#283052" emissive="#111936" emissiveIntensity={0.32} roughness={0.64} />
+          </mesh>
+          <mesh position={[0, -0.4, -0.02]} scale={[0.24, 0.18, 0.28]} castShadow>
+            <dodecahedronGeometry args={[0.48, 0]} />
+            <meshStandardMaterial color="#313a60" emissive="#131d3a" emissiveIntensity={0.32} roughness={0.58} />
+          </mesh>
+        </group>
+      </group>
+      <group ref={rightArm} position={[0.5, 1.08, -0.01]}>
+        <mesh position={[0, -0.06, 0]} scale={[0.34, 0.28, 0.34]} castShadow>
+          <dodecahedronGeometry args={[0.42, 0]} />
+          <meshStandardMaterial color="#30365f" emissive="#151a39" emissiveIntensity={0.32} roughness={0.56} />
+        </mesh>
+        <mesh position={[0, -0.31, 0]} castShadow>
+          <capsuleGeometry args={[0.14, 0.36, 4, 7]} />
+          <meshStandardMaterial color="#252b50" emissive="#111733" emissiveIntensity={0.3} roughness={0.62} />
+        </mesh>
+        <group ref={rightForearm} position={[0, -0.55, 0]}>
+          <mesh position={[0, -0.18, 0]} castShadow>
+            <capsuleGeometry args={[0.12, 0.26, 4, 7]} />
+            <meshStandardMaterial color="#283052" emissive="#111936" emissiveIntensity={0.32} roughness={0.64} />
+          </mesh>
+          <mesh position={[0, -0.4, -0.02]} scale={[0.24, 0.18, 0.28]} castShadow>
+            <dodecahedronGeometry args={[0.48, 0]} />
+            <meshStandardMaterial color="#313a60" emissive="#131d3a" emissiveIntensity={0.32} roughness={0.58} />
+          </mesh>
+        </group>
+      </group>
+      <group ref={leftLeg} position={[-0.27, 0.42, 0]}>
+        <mesh position={[0, -0.25, 0]} castShadow>
+          <capsuleGeometry args={[0.18, 0.38, 4, 7]} />
+          <meshStandardMaterial color="#24294b" emissive="#101630" emissiveIntensity={0.3} roughness={0.64} />
+        </mesh>
+        <mesh position={[0, -0.62, 0.02]} castShadow>
+          <capsuleGeometry args={[0.145, 0.34, 4, 7]} />
+          <meshStandardMaterial color="#252d4e" emissive="#101832" emissiveIntensity={0.3} roughness={0.68} />
+        </mesh>
+        <group ref={leftFoot} position={[0, -0.84, -0.08]}>
+          <mesh position={[0, -0.04, -0.15]} scale={[0.3, 0.19, 0.48]} castShadow>
+            <dodecahedronGeometry args={[0.48, 0]} />
+            <meshStandardMaterial color="#30385b" emissive="#121b35" emissiveIntensity={0.28} roughness={0.62} />
+          </mesh>
+        </group>
+      </group>
+      <group ref={rightLeg} position={[0.27, 0.42, 0]}>
+        <mesh position={[0, -0.25, 0]} castShadow>
+          <capsuleGeometry args={[0.18, 0.38, 4, 7]} />
+          <meshStandardMaterial color="#24294b" emissive="#101630" emissiveIntensity={0.3} roughness={0.64} />
+        </mesh>
+        <mesh position={[0, -0.62, 0.02]} castShadow>
+          <capsuleGeometry args={[0.145, 0.34, 4, 7]} />
+          <meshStandardMaterial color="#252d4e" emissive="#101832" emissiveIntensity={0.3} roughness={0.68} />
+        </mesh>
+        <group ref={rightFoot} position={[0, -0.84, -0.08]}>
+          <mesh position={[0, -0.04, -0.15]} scale={[0.3, 0.19, 0.48]} castShadow>
+            <dodecahedronGeometry args={[0.48, 0]} />
+            <meshStandardMaterial color="#30385b" emissive="#121b35" emissiveIntensity={0.28} roughness={0.62} />
+          </mesh>
+        </group>
+      </group>
+
+      <group ref={tailBase} position={[0.36, 0.58, 0.16]}>
+        <mesh position={[0, -0.2, 0]} castShadow>
+          <capsuleGeometry args={[0.095, 0.32, 4, 7]} />
+          <meshStandardMaterial color="#373b69" emissive="#191b43" emissiveIntensity={0.36} roughness={0.64} />
+        </mesh>
+        <group ref={tailMid} position={[0, -0.42, 0]}>
+          <mesh position={[0, -0.18, 0]} castShadow>
+            <capsuleGeometry args={[0.082, 0.28, 4, 7]} />
+            <meshStandardMaterial color="#3b4172" emissive="#1b2048" emissiveIntensity={0.38} roughness={0.62} />
+          </mesh>
+          <group ref={tailTip} position={[0, -0.37, 0]}>
+            <mesh position={[0, -0.14, 0]} castShadow>
+              <capsuleGeometry args={[0.066, 0.22, 4, 7]} />
+              <meshStandardMaterial color="#36506f" emissive="#153446" emissiveIntensity={0.48} roughness={0.58} />
+            </mesh>
+          </group>
+        </group>
+      </group>
+
+      <group ref={core} position={[0, 0.96, 0.5]}>
+        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.28, 0.32, 0.12, 6]} />
+          <meshStandardMaterial color="#2f6e7e" emissive="#1aaec2" emissiveIntensity={1.15} metalness={0.28} roughness={0.32} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 0, 0.08]} rotation={[0, 0, Math.PI / 4]} scale={[0.16, 0.16, 0.08]}>
+          <octahedronGeometry args={[1, 0]} />
+          <meshStandardMaterial color="#b9ffff" emissive="#37d9e8" emissiveIntensity={1.9} toneMapped={false} />
+        </mesh>
+        <pointLight position={[0, 0, 0.18]} color="#43e9ff" intensity={1.2} distance={2.1} />
       </group>
 
       {showMutation('alien-eyes') && (
-        <group ref={mutationCore} position={[0, 1.1, 0.7]} scale={depthScale('alien-eyes')}>
-          {presentation !== 'run' && (
-            <mesh rotation={[Math.PI / 2, 0, 0]} scale={[1, 0.72, 1]}>
-              <torusGeometry args={[0.39, 0.085, 8, 24]} />
-              <meshStandardMaterial color="#a34dff" emissive="#731cce" emissiveIntensity={1.7} toneMapped={false} />
+        <group ref={mutationCore} scale={depthScale('alien-eyes')}>
+          {[-0.24, 0.24].map((x) => (
+            <group key={x} position={[x, 1.66, -0.62]} rotation={[0, 0, x < 0 ? 0.1 : -0.1]}>
+              <mesh scale={[0.2 + Math.min(0.05, mutationDepth('alien-eyes') * 0.01), 0.075, 0.04]}>
+                <octahedronGeometry args={[1, 0]} />
+                <meshStandardMaterial color="#d26dff" emissive="#8b2cda" emissiveIntensity={1.45} toneMapped={false} />
+              </mesh>
+              {presentation !== 'run' && mutationDepth('alien-eyes') > 1 && (
+                <mesh position={[x < 0 ? -0.13 : 0.13, 0.1, 0.01]} scale={[0.075, 0.035, 0.025]}>
+                  <octahedronGeometry args={[1, 0]} />
+                  <meshBasicMaterial color="#f3b5ff" toneMapped={false} />
+                </mesh>
+              )}
+              <mesh position={[0, 0, -0.04]} scale={[0.03, 0.09, 0.025]}>
+                <boxGeometry args={[1, 1, 1]} />
+                <meshBasicMaterial color="#0b0717" />
+              </mesh>
+            </group>
+          ))}
+          {presentation === 'run' && (
+            <mesh position={[0, 1.64, 0.51]} scale={[0.11, 0.04, 0.03]}>
+              <octahedronGeometry args={[1, 0]} />
+              <meshBasicMaterial color="#b961ff" toneMapped={false} />
             </mesh>
           )}
-          <mesh scale={presentation === 'run' ? [0.2, 0.13, 0.08] : [0.28, 0.18, 0.1]}>
-            <sphereGeometry args={[1, 14, 10]} />
-            <meshBasicMaterial color="#ff55d5" toneMapped={false} />
-          </mesh>
-          <mesh position={[0, 0, 0.1]} scale={[0.065, 0.18, 0.06]}>
-            <sphereGeometry args={[1, 10, 8]} />
-            <meshBasicMaterial color="#19102e" />
-          </mesh>
         </group>
       )}
 
       {showMutation('cat-scratch') && (
-        <group position={[0, 1.12, 0.72]} rotation={[0, 0, -0.32]} scale={[depthScale('cat-scratch'), 1, 1]}>
+        <group position={[0.31, 1.06, 0.51]} rotation={[0, 0, -0.38]} scale={[depthScale('cat-scratch'), 1, 1]}>
           {[-0.2, 0, 0.2].map((y, index) => (
-            <mesh key={y} position={[index * 0.06 - 0.06, y, 0]} rotation={[0, 0, 0.2]}>
-              <boxGeometry args={[0.9, 0.065, 0.045]} />
-              <meshStandardMaterial color="#ffd06a" emissive="#ff7a28" emissiveIntensity={1.8} toneMapped={false} />
+            <mesh key={y} position={[index * 0.035 - 0.035, y, 0]} rotation={[0, 0, 0.14]}>
+              <boxGeometry args={[presentation === 'run' ? 0.42 : 0.54, 0.045, 0.035]} />
+              <meshStandardMaterial color="#e7a34a" emissive="#b75423" emissiveIntensity={1.05 + Math.min(0.45, mutationDepth('cat-scratch') * 0.08)} toneMapped={false} />
             </mesh>
           ))}
         </group>
       )}
 
       {showMutation('reply-burn') && (
-        <group position={[0, 1.12, 0.69]} scale={depthScale('reply-burn')}>
-          {(presentation === 'run' ? [0.1] : [-0.32, 0.1, 0.46]).map((rotation, index) => (
-            <mesh key={rotation} rotation={[Math.PI / 2, rotation, index * 0.62]} scale={[1, 0.72, 1]}>
-              <torusGeometry args={[presentation === 'run' ? 0.43 : 0.52 + index * 0.08, presentation === 'run' ? 0.032 : 0.045, 6, 20, Math.PI * 0.64]} />
-              <meshStandardMaterial color="#ff5a78" emissive="#d31549" emissiveIntensity={1.8} toneMapped={false} />
+        <group position={[-0.28, 1.08, 0.51]} rotation={[0, 0, 0.28]} scale={depthScale('reply-burn')}>
+          {[
+            { x: -0.12, y: 0.12, r: -0.52 },
+            { x: 0.02, y: 0, r: 0.42 },
+            { x: 0.13, y: -0.13, r: -0.36 },
+          ].slice(0, presentation === 'run' ? 2 : Math.min(3, 1 + mutationDepth('reply-burn'))).map((mark, index) => (
+            <mesh key={index} position={[mark.x, mark.y, 0]} rotation={[0, 0, mark.r]}>
+              <boxGeometry args={[0.36 + index * 0.05, 0.05, 0.038]} />
+              <meshStandardMaterial color="#c74259" emissive="#a91842" emissiveIntensity={1.05 + mutationDepth('reply-burn') * 0.08} roughness={0.45} toneMapped={false} />
             </mesh>
           ))}
         </group>
       )}
 
       {showMutation('thread-fracture') && (
-        <group position={[0.04, 1.15, 0.74]} rotation={[0, 0, -0.12]} scale={depthScale('thread-fracture')}>
+        <group position={[0.38, 0.84, 0.46]} rotation={[0, 0, -0.08]} scale={depthScale('thread-fracture')}>
           {[
-            { position: [-0.18, 0.34, 0] as [number, number, number], rotation: -0.56 },
-            { position: [0.03, 0.08, 0] as [number, number, number], rotation: 0.7 },
-            { position: [-0.06, -0.22, 0] as [number, number, number], rotation: -0.48 },
-          ].map((segment, index) => (
+            { position: [-0.06, 0.26, 0] as [number, number, number], rotation: -0.62 },
+            { position: [0.05, 0.06, 0] as [number, number, number], rotation: 0.82 },
+            { position: [-0.02, -0.15, 0] as [number, number, number], rotation: -0.48 },
+          ].slice(0, presentation === 'run' ? 2 : Math.min(3, 1 + mutationDepth('thread-fracture'))).map((segment, index) => (
             <mesh key={index} position={segment.position} rotation={[0, 0, segment.rotation]}>
-              <boxGeometry args={[0.48, 0.055, 0.045]} />
-              <meshStandardMaterial color="#ff92ae" emissive="#ff1f63" emissiveIntensity={2.1} toneMapped={false} />
+              <boxGeometry args={[0.34, 0.045, 0.035]} />
+              <meshStandardMaterial color="#ff738e" emissive="#e51f59" emissiveIntensity={1.35 + mutationDepth('thread-fracture') * 0.1} toneMapped={false} />
             </mesh>
           ))}
         </group>
       )}
 
       {showMutation('echo-core') && (
-        <group position={[0, 1.12, 0.73]} scale={depthScale('echo-core')}>
-          {presentation !== 'run' && <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.54, 0.052, 7, 28]} />
-            <meshBasicMaterial color="#91fbff" transparent opacity={0.88} toneMapped={false} />
-          </mesh>}
-          {Array.from({ length: presentation === 'run' ? 0 : 4 }, (_, index) => {
-            const angle = (index / 4) * Math.PI * 2
-            return (
-              <mesh key={index} position={[Math.cos(angle) * 0.58, Math.sin(angle) * 0.58, 0]} rotation={[0, 0, angle + Math.PI / 4]}>
-                <octahedronGeometry args={[0.09, 0]} />
-                <meshBasicMaterial color="#5ff3ff" toneMapped={false} />
-              </mesh>
-            )
-          })}
-          {presentation === 'run' && (
-            <mesh rotation={[0, 0, Math.PI / 4]} scale={[0.16, 0.16, 0.08]}>
+        <group position={[0, 0.96, 0.6]} scale={depthScale('echo-core')}>
+          <mesh rotation={[0, 0, Math.PI / 4]} scale={presentation === 'run' ? [0.18, 0.18, 0.07] : [0.23, 0.23, 0.08]}>
+            <octahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#c7ffff" emissive="#3de5ef" emissiveIntensity={1.55 + mutationDepth('echo-core') * 0.12} toneMapped={false} />
+          </mesh>
+          {presentation !== 'run' && mutationDepth('echo-core') > 1 && (
+            <mesh position={[0, -0.26, -0.02]} rotation={[0, 0, Math.PI / 4]} scale={[0.08, 0.08, 0.04]}>
               <octahedronGeometry args={[1, 0]} />
-              <meshBasicMaterial color="#b9ffff" toneMapped={false} />
+              <meshBasicMaterial color="#6ff8ff" toneMapped={false} />
             </mesh>
           )}
         </group>
       )}
 
       {hasMutation('wholesome-halo') && presentation !== 'run' && (
-        <group position={[0, 2.42, 0]} rotation={[Math.PI / 2, 0, 0.08]} scale={depthScale('wholesome-halo')}>
+        <group position={[0, 2.18, 0]} rotation={[Math.PI / 2, 0, 0.08]} scale={0.78 * depthScale('wholesome-halo')}>
           <mesh rotation={[0, 0, 0.14]}>
-            <torusGeometry args={[0.58, 0.055, 7, 26, Math.PI * 1.55]} />
-            <meshStandardMaterial color="#fff3a1" emissive="#e0ba3c" emissiveIntensity={1.65} toneMapped={false} />
+            <torusGeometry args={[0.48, 0.045, 6, 20, Math.PI * 1.42]} />
+            <meshStandardMaterial color="#f5e7a0" emissive="#c9a83b" emissiveIntensity={1.05} toneMapped={false} />
           </mesh>
-          <mesh position={[0.48, 0.27, 0]} rotation={[0, 0, -0.4]}>
-            <octahedronGeometry args={[0.1, 0]} />
-            <meshBasicMaterial color="#fff7c7" toneMapped={false} />
+          <mesh position={[0.39, 0.23, 0]} rotation={[0, 0, -0.4]}>
+            <octahedronGeometry args={[0.075, 0]} />
+            <meshBasicMaterial color="#fff1b5" toneMapped={false} />
           </mesh>
         </group>
       )}
@@ -1094,11 +1233,7 @@ function Runner({ model, presentation = 'run', selectedMutationId }: { model: Ga
 
       {presentation === 'memory' && selectedMutationId && hasMutation(selectedMutationId) && (
         <group ref={mutationFocus} position={MUTATION_FOCUS_POSITIONS[selectedMutationId]}>
-          <mesh rotation={[0, 0, Math.PI / 4]}>
-            <octahedronGeometry args={[0.09, 0]} />
-            <meshBasicMaterial color={getMutationById(selectedMutationId).accent} toneMapped={false} />
-          </mesh>
-          <pointLight color={getMutationById(selectedMutationId).accent} intensity={2.4} distance={1.25} />
+          <pointLight color={getMutationById(selectedMutationId).accent} intensity={1.8} distance={1.1} />
         </group>
       )}
     </group>

@@ -141,3 +141,18 @@ Fresh rendered inspection was completed before editing on `completion/showcase-p
 - Repeat Thread Split deaths now render `SCAR DEEPENED` and advance the same Thread Fracture record from depth 1 to depth 2 without creating a duplicate mutation.
 - Fresh final browser smoke test reported no console errors, page errors, or failed assets; mobile had three visible touch controls and no document overflow.
 - `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` passed. The build remains one 1.185 MB JavaScript chunk (333 KB gzip), which is the remaining bundle-size risk for a later code-splitting pass.
+
+## Premium Thread Cat baseline — 2026-07-12
+- Starting point: clean `completion/showcase-pass` at `3080309`, matching `origin/completion/showcase-pass`.
+- Current playable avatar reads as a round faceted head with narrow capsule limbs, a torus collar, twin cone scarf tails, and several front-mounted mutation ornaments; it lacks a connected feline torso/hip silhouette and convincing rear foot rhythm.
+- Rear gameplay readability is serviceable, but the large spherical head and bright detached front pieces dominate the body while arms, legs, paws, tail, and shoulder weight disappear at distance.
+- Existing motion already preserves responsive lane/jump authority, but secondary motion is mostly independent rotations and the current body does not visually transfer weight through hips, knees, feet, scarf, and tail.
+- Mutation persistence, collision fairness, Today’s Run proof, death/deepening, audio architecture, and mobile camera are verified foundations and should be preserved while replacing the playable body.
+- BEFORE captures are stored only in ignored `tmp/threadcat-before-*` QA folders; they are not product assets and will not be committed.
+
+### Thread Cat checkpoint verification — 2026-07-12
+- Replaced the playable body in place with a connected low-poly feline hero: angular hood/head and ears, muzzle and slit eyes, joined chest/abdomen/hips, articulated upper arms/forearms/paws, thighs/shins/feet, split scarf ribbons, segmented tail, and an inset rear Echo core. Gameplay root transforms and collision dimensions remain unchanged.
+- Procedural motion now transfers through the full body: speed-aware run stride, hip/torso counter-rotation, planted foot articulation, lane anticipation/lean/settle, airborne pose, landing compression, collision recoil, death tumble, blink, and lagged scarf/tail follow-through.
+- Mutation layers were re-anchored to authored body zones and gameplay only shows the latest scar; Memory retains the complete combined avatar. A live Reply Wall death verified Reply Burn unlock, visible shoulder/chest materialization, persisted profile data, and Memory selection.
+- Rendered QA passed at 1440×900 for Today, lane switch/jump, death, and mutated Memory. The 390×844 Today/Memory pass had no horizontal overflow. Both sessions reported zero console or page errors.
+- `npm run check` passed: lint, typecheck, five domain-test groups, and production build. Current production output is 1,192.58 kB JavaScript / 334.20 kB gzip and 31.79 kB CSS / 7.78 kB gzip; the existing single-chunk warning remains.
