@@ -8,7 +8,8 @@ daily scheduler, game endpoints) for ThreadRunner. Branch: `feature/devvit-votin
 ## Current status
 
 **Checkpoint 1 (Devvit skeleton) — DONE, pushed as `f8ecf18`.**
-**Vote command parsing + eligibility (spec section 2, pure logic) — DONE.**
+**Vote command parsing + eligibility (spec section 2) — DONE, pushed as `2618445`.**
+**Atomic Redis vote storage + trigger wiring (spec section 3) — DONE.**
 
 - `src/server/core/voteCommands.ts`: closed whitelist parser
   (`!curse cats`/`!trap drama`/`!bless wholesome`/`!mutate alien`),
@@ -20,9 +21,17 @@ daily scheduler, game endpoints) for ThreadRunner. Branch: `feature/devvit-votin
   rejected, removed comments rejected. Structural `CommentCreateEvent`
   type mirrors devvit.events.v1alpha.CommentCreate — no Devvit imports,
   fully unit-tested (31 cases in scripts/run-server-tests.ts).
-- One-vote-per-author-per-UTC-day dedup is deliberately NOT here — it must
-  be atomic and lives in the Redis vote store (next step). Edit re-count is
-  impossible by design: only CommentCreate is subscribed, never CommentUpdate.
+- `src/server/core/voteStore.ts`: Redis keys, `StoredDailyRunConfig`, config
+  persistence, tally reads, and race-free vote recording. `WATCH` covers both
+  voters + tally hashes; voter claim and `hIncrBy` execute together in one
+  `MULTI/EXEC`; conflicts retry up to five times. Duplicate author/day votes
+  are rejected before transaction. A 12-way concurrency test proves one count.
+- `src/server/core/commentTrigger.ts` + route in `src/server/index.ts`: loads
+  active config, applies eligibility, verifies payload UTC day equals active
+  `votingDay`, then records atomically. No config and invalid events are ignored.
+  Edit re-count is impossible: only CommentCreate is subscribed.
+- `memoryRedis` now models strings, hashes, WATCH versions, transactions and
+  atomic EXEC for deterministic race tests.
 
 Implemented and verified:
 - Devvit deps installed: `devvit@0.13.7`, `@devvit/web`, `hono`, `@hono/node-server`.
@@ -41,18 +50,14 @@ Implemented and verified:
 
 ## Doing now
 
-Redis vote storage + DailyRunConfig (spec section 3).
+Daily scheduler rollover (spec section 4).
 
 ## Next steps
 
-1. **Redis vote storage + DailyRunConfig** (spec section 3): atomic vote
-   recording (voter-set dedup must be race-free — use hSetNX-style
-   first-writer-wins on the voter key, then hIncrBy the tally), schema as
-   specified; then wire `/internal/triggers/on-comment-create` to
-   evaluateCommentVote + the store.
-2. **Scheduler rollover** (spec section 4): winner selection with 7-day
-   rotation tie-break, then deterministic PRNG seeded from `postId + date`.
-3. **Game endpoints + local dev fallback** (spec sections 5-6).
+1. **Scheduler rollover** (spec section 4): winner selection with 7-day
+   rotation tie-break, then deterministic PRNG seeded from `postId + date`;
+   archive old config and persist the next config.
+2. **Game endpoints + local dev fallback** (spec sections 5-6).
 
 ## Key decisions (do not re-litigate)
 

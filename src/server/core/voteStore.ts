@@ -1,0 +1,138 @@
+import type { EligibleVote } from './voteEligibility'
+import { THEME_KEYS, type ThemeKey } from './voteCommands'
+
+const PREFIX = 'threadrunner'
+
+export const voteKeys = {
+  tally: (utcDay: string) => `${PREFIX}:votes:tally:${utcDay}`,
+  voters: (utcDay: string) => `${PREFIX}:votes:voters:${utcDay}`,
+  currentConfig: `${PREFIX}:run:config:current`,
+  history: (utcDay: string) => `${PREFIX}:run:history:${utcDay}`,
+} as const
+
+export interface StoredDailyRunConfig {
+  curse: 'cats'
+  trap: 'drama'
+  blessing: 'wholesome'
+  mutation: 'alien'
+  seed: string
+  /** UTC day on which this run config is played. */
+  date: string
+  /** Reddit fullname (`t3_*`) of the post accepting votes for this run. */
+  postId: string
+  /** UTC day whose comments are currently accepted. */
+  votingDay: string
+}
+
+export interface VoteTransaction {
+  multi(): Promise<void>
+  hSet(key: string, values: Record<string, string>): Promise<unknown>
+  hIncrBy(key: string, field: string, amount: number): Promise<unknown>
+  exec(): Promise<unknown[]>
+  discard(): Promise<void>
+}
+
+/** Minimal Redis surface needed for race-free vote recording. */
+export interface VoteRedisLike {
+  get(key: string): Promise<string | undefined>
+  set(key: string, value: string): Promise<unknown>
+  hGet(key: string, field: string): Promise<string | undefined>
+  hGetAll(key: string): Promise<Record<string, string>>
+  watch(...keys: string[]): Promise<VoteTransaction>
+}
+
+export type RecordVoteResult =
+  | { recorded: true; tally: number }
+  | { recorded: false; reason: 'already-voted' }
+
+/**
+ * Records a vote exactly once per author and UTC day.
+ *
+ * Both the voter claim and tally increment execute in one WATCH/MULTI/EXEC
+ * transaction. If another trigger changes either hash after WATCH, Devvit
+ * Redis aborts EXEC and this function retries from a fresh read.
+ */
+export async function recordVote(
+  redis: VoteRedisLike,
+  vote: EligibleVote,
+  maxAttempts = 5,
+): Promise<RecordVoteResult> {
+  const votersKey = voteKeys.voters(vote.utcDay)
+  const tallyKey = voteKeys.tally(vote.utcDay)
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const transaction = await redis.watch(votersKey, tallyKey)
+    const existingVote = await redis.hGet(votersKey, vote.authorId)
+    if (existingVote !== undefined) {
+      await transaction.discard()
+      return { recorded: false, reason: 'already-voted' }
+    }
+
+    await transaction.multi()
+    await transaction.hSet(votersKey, {
+      [vote.authorId]: JSON.stringify({
+        themeKey: vote.themeKey,
+        commentId: vote.commentId,
+        authorName: vote.authorName,
+        recordedAt: new Date().toISOString(),
+      }),
+    })
+    await transaction.hIncrBy(tallyKey, vote.themeKey, 1)
+
+    try {
+      const replies = await transaction.exec()
+      // Redis EXEC may represent a WATCH abort as an empty response instead
+      // of throwing. Treat that exactly like a conflict and retry.
+      if (replies.length === 0) {
+        if (attempt === maxAttempts - 1) throw new Error('Vote transaction exhausted retries')
+        continue
+      }
+      const tally = Number(replies.at(-1))
+      if (!Number.isFinite(tally)) throw new Error('Vote transaction returned an invalid tally')
+      return { recorded: true, tally }
+    } catch (error) {
+      if (attempt === maxAttempts - 1) throw error
+    }
+  }
+
+  throw new Error('Vote transaction exhausted retries')
+}
+
+export async function getVoteTallies(
+  redis: Pick<VoteRedisLike, 'hGetAll'>,
+  utcDay: string,
+): Promise<Record<ThemeKey, number>> {
+  const raw = await redis.hGetAll(voteKeys.tally(utcDay))
+  return Object.fromEntries(
+    THEME_KEYS.map((themeKey) => {
+      const value = Number(raw[themeKey] ?? 0)
+      return [themeKey, Number.isFinite(value) && value >= 0 ? value : 0]
+    }),
+  ) as Record<ThemeKey, number>
+}
+
+export async function getCurrentDailyRunConfig(
+  redis: Pick<VoteRedisLike, 'get'>,
+): Promise<StoredDailyRunConfig | null> {
+  const raw = await redis.get(voteKeys.currentConfig)
+  if (!raw) return null
+  const parsed = JSON.parse(raw) as StoredDailyRunConfig
+  if (!parsed.postId || !parsed.votingDay || !parsed.date || !parsed.seed) {
+    throw new Error('Stored DailyRunConfig is invalid')
+  }
+  return parsed
+}
+
+export async function setCurrentDailyRunConfig(
+  redis: Pick<VoteRedisLike, 'set'>,
+  config: StoredDailyRunConfig,
+): Promise<void> {
+  await redis.set(voteKeys.currentConfig, JSON.stringify(config))
+}
+
+export async function archiveDailyRunConfig(
+  redis: Pick<VoteRedisLike, 'set'>,
+  config: StoredDailyRunConfig,
+): Promise<void> {
+  await redis.set(voteKeys.history(config.votingDay), JSON.stringify(config))
+}

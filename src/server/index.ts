@@ -2,6 +2,8 @@ import { serve } from '@hono/node-server'
 import { createServer, getServerPort, redis } from '@devvit/web/server'
 import { Hono } from 'hono'
 import { runRedisRoundtrip } from './core/redisHealth'
+import { processCommentCreate } from './core/commentTrigger'
+import type { CommentCreateEvent } from './core/voteEligibility'
 
 const app = new Hono()
 
@@ -21,8 +23,13 @@ app.post('/internal/menu/redis-check', async (c) => {
   }
 })
 
-// Stub: comment-vote parsing is implemented in the comment-trigger checkpoint.
-app.post('/internal/triggers/on-comment-create', (c) => c.json({ status: 'accepted' }))
+// Immutable CommentCreate events only; edits cannot re-count because no
+// CommentUpdate trigger is registered in devvit.json.
+app.post('/internal/triggers/on-comment-create', async (c) => {
+  const event = await c.req.json<CommentCreateEvent>()
+  const result = await processCommentCreate(redis, event, ['threadrunner-bot'])
+  return c.json(result)
+})
 
 // Stub: daily voting rollover is implemented in the scheduler checkpoint.
 app.post('/internal/scheduler/daily-rollover', (c) => c.json({ status: 'accepted' }))

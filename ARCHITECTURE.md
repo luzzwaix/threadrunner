@@ -21,8 +21,12 @@ src/
     index.ts                 Hono app + Devvit serve(); all endpoints registered here
     core/
       redisHealth.ts         Redis read/write roundtrip (platform-agnostic via RedisLike)
+      voteCommands.ts        Strict closed-whitelist comment parser
+      voteEligibility.ts     Payload-level voting rules
+      voteStore.ts           Atomic Redis vote tally + DailyRunConfig persistence
+      commentTrigger.ts      CommentCreate orchestration
     testing/
-      memoryRedis.ts         In-memory RedisLike mock for tests / local dev
+      memoryRedis.ts         In-memory Redis/transaction mock for tests / local dev
   domain/                    Pure game/domain logic (pre-existing, shared with client)
   platform/                  Client-side platform abstraction (pre-existing)
 scripts/
@@ -38,7 +42,7 @@ live under `/internal/*` and are wired in `devvit.json`:
 |---|---|---|
 | `GET /api/health` | game client | liveness check |
 | `POST /internal/menu/redis-check` | moderator menu item | live Redis read/write verification, responds with toast |
-| `POST /internal/triggers/on-comment-create` | Reddit `onCommentCreate` trigger | vote command parsing (stub — next checkpoint) |
+| `POST /internal/triggers/on-comment-create` | Reddit `onCommentCreate` trigger | validates and atomically records one vote per author/day |
 | `POST /internal/scheduler/daily-rollover` | Devvit cron `0 0 * * *` (UTC midnight) | daily voting rollover (stub — later checkpoint) |
 
 ## Planned data flow: Reddit comment → DailyRunConfig
@@ -63,10 +67,10 @@ Prefix everything with `threadrunner:`.
 |---|---|---|
 | `threadrunner:health:roundtrip` | string | health-check write/read timestamp |
 | `threadrunner:health:counter` | int | health-check invocation counter |
-| _planned:_ `threadrunner:votes:tally:<date>` | hash | per-theme vote tally for the UTC day |
-| _planned:_ `threadrunner:votes:voters:<date>` | set-like hash | author ids who already voted that day |
-| _planned:_ `threadrunner:run:config:current` | json string | current DailyRunConfig |
-| _planned:_ `threadrunner:run:history:<date>` | json string | archived DailyRunConfig per day |
+| `threadrunner:votes:tally:<date>` | hash | per-theme vote tally for the UTC day |
+| `threadrunner:votes:voters:<date>` | set-like hash | author id → immutable vote metadata; dedup source |
+| `threadrunner:run:config:current` | json string | current DailyRunConfig + Reddit post/voting day |
+| `threadrunner:run:history:<date>` | json string | archived DailyRunConfig per day |
 | _planned:_ `threadrunner:winners:recent` | json string | last 7 winners for tie-break rotation |
 | _planned:_ `threadrunner:profile:<userId>` | json string | player best score/distance/runs |
 | _planned:_ `threadrunner:mutations:<userId>` | json string | player permanent mutations |

@@ -5,6 +5,15 @@ import {
   evaluateCommentVote,
   type CommentCreateEvent,
 } from '../src/server/core/voteEligibility'
+import { processCommentCreate } from '../src/server/core/commentTrigger'
+import {
+  getCurrentDailyRunConfig,
+  getVoteTallies,
+  recordVote,
+  setCurrentDailyRunConfig,
+  voteKeys,
+  type StoredDailyRunConfig,
+} from '../src/server/core/voteStore'
 import { createMemoryRedis } from '../src/server/testing/memoryRedis'
 
 async function testRedisRoundtrip(): Promise<string> {
@@ -132,11 +141,96 @@ function testVoteEligibility(): string {
   return '15 eligibility cases (top-level, bots, standing, code blocks, payload)'
 }
 
+async function testVoteStore(): Promise<string> {
+  const redis = createMemoryRedis()
+  const baseVote = {
+    eligible: true as const,
+    themeKey: 'curse_cats' as const,
+    authorId: 't2_author1',
+    authorName: 'regular_user',
+    commentId: 't1_c1',
+    postId: 't3_daily1',
+    utcDay: '2026-07-13',
+  }
+
+  const first = await recordVote(redis, baseVote)
+  assert.deepEqual(first, { recorded: true, tally: 1 })
+  const duplicate = await recordVote(redis, { ...baseVote, themeKey: 'trap_drama' })
+  assert.deepEqual(duplicate, { recorded: false, reason: 'already-voted' })
+
+  const secondAuthor = await recordVote(redis, {
+    ...baseVote,
+    authorId: 't2_author2',
+    commentId: 't1_c2',
+  })
+  assert.deepEqual(secondAuthor, { recorded: true, tally: 2 })
+  assert.deepEqual(await getVoteTallies(redis, baseVote.utcDay), {
+    curse_cats: 2,
+    trap_drama: 0,
+    bless_wholesome: 0,
+    mutate_alien: 0,
+  })
+  assert.equal(Object.keys(redis.dumpHash(voteKeys.voters(baseVote.utcDay))).length, 2)
+
+  // Race test: many deliveries for one author must produce exactly one vote.
+  const raced = await Promise.all(
+    Array.from({ length: 12 }, (_, index) =>
+      recordVote(redis, {
+        ...baseVote,
+        authorId: 't2_racer',
+        commentId: `t1_race${index}`,
+        themeKey: 'bless_wholesome',
+      }),
+    ),
+  )
+  assert.equal(raced.filter((result) => result.recorded).length, 1)
+  assert.equal((await getVoteTallies(redis, baseVote.utcDay)).bless_wholesome, 1)
+
+  return 'atomic voter claim + tally, duplicate and 12-way race verified'
+}
+
+async function testDailyConfigAndTrigger(): Promise<string> {
+  const redis = createMemoryRedis()
+  const config: StoredDailyRunConfig = {
+    curse: 'cats',
+    trap: 'drama',
+    blessing: 'wholesome',
+    mutation: 'alien',
+    seed: 'threadrunner-test-seed',
+    date: '2026-07-14',
+    votingDay: '2026-07-13',
+    postId: 't3_daily1',
+  }
+  await setCurrentDailyRunConfig(redis, config)
+  assert.deepEqual(await getCurrentDailyRunConfig(redis), config)
+
+  const recorded = await processCommentCreate(redis, makeEvent({}), ['threadrunner-bot'])
+  assert.deepEqual(recorded, { status: 'recorded', themeKey: 'curse_cats', tally: 1 })
+  assert.deepEqual(await processCommentCreate(redis, makeEvent({}), ['threadrunner-bot']), {
+    status: 'duplicate',
+    reason: 'already-voted',
+  })
+  assert.deepEqual(await processCommentCreate(redis, makeEvent({ parentId: 't1_parent' })), {
+    status: 'ignored',
+    reason: 'not-top-level',
+  })
+
+  const noConfigRedis = createMemoryRedis()
+  assert.deepEqual(await processCommentCreate(noConfigRedis, makeEvent({})), {
+    status: 'ignored',
+    reason: 'no-active-daily-run',
+  })
+
+  return 'DailyRunConfig persistence and trigger-to-Redis flow verified'
+}
+
 async function main() {
   const results: Array<[string, string]> = []
   results.push(['redis roundtrip', await testRedisRoundtrip()])
   results.push(['vote command parser', testVoteCommandParser()])
   results.push(['vote eligibility', testVoteEligibility()])
+  results.push(['vote store', await testVoteStore()])
+  results.push(['daily config + trigger', await testDailyConfigAndTrigger()])
 
   for (const [name, detail] of results) {
     console.log(`PASS server:${name} — ${detail}`)
