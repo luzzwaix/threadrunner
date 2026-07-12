@@ -7,6 +7,11 @@ import {
 } from '../src/server/core/voteEligibility'
 import { processCommentCreate } from '../src/server/core/commentTrigger'
 import {
+  createOpenDailyRunConfig,
+  runDailyRollover,
+  selectWinningTheme,
+} from '../src/server/core/dailyScheduler'
+import {
   getCurrentDailyRunConfig,
   getVoteTallies,
   recordVote,
@@ -191,16 +196,7 @@ async function testVoteStore(): Promise<string> {
 
 async function testDailyConfigAndTrigger(): Promise<string> {
   const redis = createMemoryRedis()
-  const config: StoredDailyRunConfig = {
-    curse: 'cats',
-    trap: 'drama',
-    blessing: 'wholesome',
-    mutation: 'alien',
-    seed: 'threadrunner-test-seed',
-    date: '2026-07-14',
-    votingDay: '2026-07-13',
-    postId: 't3_daily1',
-  }
+  const config: StoredDailyRunConfig = createOpenDailyRunConfig('2026-07-13', 't3_daily1')
   await setCurrentDailyRunConfig(redis, config)
   assert.deepEqual(await getCurrentDailyRunConfig(redis), config)
 
@@ -224,6 +220,84 @@ async function testDailyConfigAndTrigger(): Promise<string> {
   return 'DailyRunConfig persistence and trigger-to-Redis flow verified'
 }
 
+async function testDailyScheduler(): Promise<string> {
+  const noTie = selectWinningTheme(
+    { curse_cats: 4, trap_drama: 2, bless_wholesome: 1, mutate_alien: 0 },
+    [],
+    'seed',
+  )
+  assert.deepEqual(noTie, {
+    winningTheme: 'curse_cats',
+    tieBreakApplied: false,
+    finalists: ['curse_cats'],
+  })
+
+  // Tied tally: the theme with fewer wins in the seven-day history wins.
+  const rotation = selectWinningTheme(
+    { curse_cats: 5, trap_drama: 5, bless_wholesome: 1, mutate_alien: 0 },
+    ['curse_cats', 'curse_cats', 'trap_drama'],
+    'seed',
+  )
+  assert.equal(rotation.winningTheme, 'trap_drama')
+  assert.equal(rotation.tieBreakApplied, true)
+
+  // Still tied: stable seed always returns the same finalist, never Math.random().
+  const deterministicA = selectWinningTheme(
+    { curse_cats: 0, trap_drama: 0, bless_wholesome: 0, mutate_alien: 0 },
+    [],
+    't3_daily12026-07-13',
+  )
+  const deterministicB = selectWinningTheme(
+    { curse_cats: 0, trap_drama: 0, bless_wholesome: 0, mutate_alien: 0 },
+    [],
+    't3_daily12026-07-13',
+  )
+  assert.deepEqual(deterministicA, deterministicB)
+  assert.ok(deterministicA.finalists.includes(deterministicA.winningTheme))
+
+  const redis = createMemoryRedis()
+  const current = createOpenDailyRunConfig('2026-07-13', 't3_daily1')
+  await setCurrentDailyRunConfig(redis, current)
+  await recordVote(redis, {
+    eligible: true,
+    themeKey: 'curse_cats',
+    authorId: 't2_a',
+    authorName: 'a',
+    commentId: 't1_a',
+    postId: current.postId,
+    utcDay: current.date,
+  })
+  await recordVote(redis, {
+    eligible: true,
+    themeKey: 'curse_cats',
+    authorId: 't2_b',
+    authorName: 'b',
+    commentId: 't1_b',
+    postId: current.postId,
+    utcDay: current.date,
+  })
+
+  const rollover = await runDailyRollover(redis, new Date('2026-07-14T00:00:00.000Z'))
+  assert.equal(rollover.status, 'rolled-over')
+  assert.equal(rollover.archived?.winningTheme, 'curse_cats')
+  assert.equal(rollover.archived?.uniqueVoters, 2)
+  assert.equal(rollover.archived?.voteTally.curse_cats, 2)
+  assert.equal(rollover.archived?.lockedAt, '2026-07-14T00:00:00.000Z')
+  assert.equal(rollover.current?.date, '2026-07-14')
+  assert.equal(rollover.current?.winningTheme, '')
+  assert.deepEqual(await getVoteTallies(redis, '2026-07-14'), {
+    curse_cats: 0,
+    trap_drama: 0,
+    bless_wholesome: 0,
+    mutate_alien: 0,
+  })
+  const archivedRaw = await redis.get(voteKeys.history('2026-07-13'))
+  assert.ok(archivedRaw)
+  assert.equal((JSON.parse(archivedRaw) as StoredDailyRunConfig).winningTheme, 'curse_cats')
+
+  return 'max tally, 7-day rotation, deterministic seed, archive and reset verified'
+}
+
 async function main() {
   const results: Array<[string, string]> = []
   results.push(['redis roundtrip', await testRedisRoundtrip()])
@@ -231,6 +305,7 @@ async function main() {
   results.push(['vote eligibility', testVoteEligibility()])
   results.push(['vote store', await testVoteStore()])
   results.push(['daily config + trigger', await testDailyConfigAndTrigger()])
+  results.push(['daily scheduler', await testDailyScheduler()])
 
   for (const [name, detail] of results) {
     console.log(`PASS server:${name} — ${detail}`)

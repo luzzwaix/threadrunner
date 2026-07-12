@@ -11,17 +11,15 @@ export const voteKeys = {
 } as const
 
 export interface StoredDailyRunConfig {
-  curse: 'cats'
-  trap: 'drama'
-  blessing: 'wholesome'
-  mutation: 'alien'
-  seed: string
-  /** UTC day on which this run config is played. */
   date: string
-  /** Reddit fullname (`t3_*`) of the post accepting votes for this run. */
   postId: string
-  /** UTC day whose comments are currently accepted. */
-  votingDay: string
+  votingWindow: { opensAt: string; closesAt: string }
+  commandWhitelist: ThemeKey[]
+  voteTally: Record<ThemeKey, number>
+  uniqueVoters: number
+  winningTheme: string
+  tieBreakApplied: boolean
+  lockedAt: string
 }
 
 export interface VoteTransaction {
@@ -36,6 +34,7 @@ export interface VoteTransaction {
 export interface VoteRedisLike {
   get(key: string): Promise<string | undefined>
   set(key: string, value: string): Promise<unknown>
+  del(...keys: string[]): Promise<unknown>
   hGet(key: string, field: string): Promise<string | undefined>
   hGetAll(key: string): Promise<Record<string, string>>
   watch(...keys: string[]): Promise<VoteTransaction>
@@ -117,7 +116,14 @@ export async function getCurrentDailyRunConfig(
   const raw = await redis.get(voteKeys.currentConfig)
   if (!raw) return null
   const parsed = JSON.parse(raw) as StoredDailyRunConfig
-  if (!parsed.postId || !parsed.votingDay || !parsed.date || !parsed.seed) {
+  if (
+    !parsed.postId ||
+    !parsed.date ||
+    !parsed.votingWindow?.opensAt ||
+    !parsed.votingWindow?.closesAt ||
+    !Array.isArray(parsed.commandWhitelist) ||
+    !parsed.voteTally
+  ) {
     throw new Error('Stored DailyRunConfig is invalid')
   }
   return parsed
@@ -134,5 +140,5 @@ export async function archiveDailyRunConfig(
   redis: Pick<VoteRedisLike, 'set'>,
   config: StoredDailyRunConfig,
 ): Promise<void> {
-  await redis.set(voteKeys.history(config.votingDay), JSON.stringify(config))
+  await redis.set(voteKeys.history(config.date), JSON.stringify(config))
 }

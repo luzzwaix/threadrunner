@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { runRedisRoundtrip } from './core/redisHealth'
 import { processCommentCreate } from './core/commentTrigger'
 import type { CommentCreateEvent } from './core/voteEligibility'
+import { runDailyRollover } from './core/dailyScheduler'
 
 const app = new Hono()
 
@@ -31,8 +32,10 @@ app.post('/internal/triggers/on-comment-create', async (c) => {
   return c.json(result)
 })
 
-// Stub: daily voting rollover is implemented in the scheduler checkpoint.
-app.post('/internal/scheduler/daily-rollover', (c) => c.json({ status: 'accepted' }))
+app.post('/internal/scheduler/daily-rollover', async (c) => {
+  const result = await runDailyRollover(redis)
+  return c.json(result)
+})
 
 serve({
   fetch: app.fetch,

@@ -25,6 +25,7 @@ src/
       voteEligibility.ts     Payload-level voting rules
       voteStore.ts           Atomic Redis vote tally + DailyRunConfig persistence
       commentTrigger.ts      CommentCreate orchestration
+      dailyScheduler.ts      UTC rollover, seven-day tie-break, archive/reset
     testing/
       memoryRedis.ts         In-memory Redis/transaction mock for tests / local dev
   domain/                    Pure game/domain logic (pre-existing, shared with client)

@@ -9,7 +9,8 @@ daily scheduler, game endpoints) for ThreadRunner. Branch: `feature/devvit-votin
 
 **Checkpoint 1 (Devvit skeleton) — DONE, pushed as `f8ecf18`.**
 **Vote command parsing + eligibility (spec section 2) — DONE, pushed as `2618445`.**
-**Atomic Redis vote storage + trigger wiring (spec section 3) — DONE.**
+**Atomic Redis vote storage + trigger wiring (spec section 3) — DONE, pushed as `f1aca63`.**
+**Daily scheduler + exact backend DailyRunConfig schema (spec section 4) — DONE.**
 
 - `src/server/core/voteCommands.ts`: closed whitelist parser
   (`!curse cats`/`!trap drama`/`!bless wholesome`/`!mutate alien`),
@@ -32,6 +33,14 @@ daily scheduler, game endpoints) for ThreadRunner. Branch: `feature/devvit-votin
   Edit re-count is impossible: only CommentCreate is subscribed.
 - `memoryRedis` now models strings, hashes, WATCH versions, transactions and
   atomic EXEC for deterministic race tests.
+- Corrected `StoredDailyRunConfig` to the exact task schema: date, postId,
+  votingWindow, commandWhitelist, voteTally, uniqueVoters, winningTheme,
+  tieBreakApplied, lockedAt.
+- `dailyScheduler.ts`: max tally winner; ties prefer themes with the fewest
+  wins in seven archived days; remaining tie uses stable FNV-1a seeded by
+  `postId + date` (never Math.random). Rollover locks/archives the old config,
+  opens the next UTC window, and clears next-day tally/voter keys. The backend
+  carries postId forward because the task does not specify creating Reddit posts.
 
 Implemented and verified:
 - Devvit deps installed: `devvit@0.13.7`, `@devvit/web`, `hono`, `@hono/node-server`.
@@ -50,14 +59,14 @@ Implemented and verified:
 
 ## Doing now
 
-Daily scheduler rollover (spec section 4).
+Game endpoints + local dev fallback (spec sections 5-6).
 
 ## Next steps
 
-1. **Scheduler rollover** (spec section 4): winner selection with 7-day
-   rotation tie-break, then deterministic PRNG seeded from `postId + date`;
-   archive old config and persist the next config.
-2. **Game endpoints + local dev fallback** (spec sections 5-6).
+1. **Game endpoints + player persistence**: current DailyRunConfig, Reddit
+   user, best score/distance/run count, permanent mutations.
+2. **Local browser fallback**: preserve `npm run dev` without Reddit context;
+   then final check, docs, commit and push.
 
 ## Key decisions (do not re-litigate)
 

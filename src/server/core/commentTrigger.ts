@@ -26,7 +26,7 @@ export async function processCommentCreate(
   if (!evaluation.eligible) return { status: 'ignored', reason: evaluation.reason }
 
   // A delayed trigger from a previous UTC day must not enter today's tally.
-  if (evaluation.utcDay !== config.votingDay) {
+  if (evaluation.utcDay !== config.date) {
     return { status: 'ignored', reason: 'outside-voting-day' }
   }
 
