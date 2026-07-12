@@ -35,6 +35,7 @@ import {
 } from './domain/profile'
 import { localPlatform } from './platform/localPlatform'
 import type { CommunityResults, PlatformUser } from './platform/types'
+import { ThreadCat, type ThreadCatPresentation } from './character/ThreadCat'
 
 const LANES = [...LANE_CENTERS]
 const PLAYER_Z = 2.45
@@ -639,7 +640,7 @@ function updateModel(model: GameModel, rawDt: number) {
   }
 }
 
-type ScenePresentation = 'run' | 'reveal' | 'memory' | 'idle'
+type ScenePresentation = ThreadCatPresentation
 
 function CameraRig({ model, presentation }: { model: GameModel; presentation: ScenePresentation }) {
   const { camera, size } = useThree()
@@ -1995,7 +1996,7 @@ function GameScene({
       {presentation === 'run' && <Hazards model={model} />}
       {presentation !== 'run' && <MemoryStage />}
       <PlayerGuide model={model} />
-      <Runner model={model} presentation={presentation} selectedMutationId={selectedMutationId} />
+      <ThreadCat model={model} presentation={presentation} selectedMutationId={selectedMutationId} playerZ={PLAYER_Z} />
       <ImpactEffects model={model} />
       {presentation === 'run' && <Sparkles count={18} scale={[9, 5, 58]} position={[0, 2.6, -30]} size={1.25} speed={0.18} color="#6adff5" opacity={0.3} />}
     </>
