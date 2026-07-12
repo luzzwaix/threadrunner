@@ -13,17 +13,18 @@ export interface MutationDefinition {
   name: string
   description: string
   visual: string
+  bodyRegion: string
   accent: string
   rarity: MutationRarity
 }
 
 export const MUTATION_CATALOG: readonly MutationDefinition[] = [
-  { id: 'alien-eyes', name: 'Alien Eyes', description: 'The watcher now looks back through you.', visual: 'violet-eye', accent: '#b66cff', rarity: 'common' },
-  { id: 'reply-burn', name: 'Reply Burn', description: 'Hot reply-chain marks orbit the cloak.', visual: 'reply-scorch', accent: '#ff426d', rarity: 'common' },
-  { id: 'cat-scratch', name: 'Cat Scratch', description: 'Three bright claw marks cut across the runner.', visual: 'claw-marks', accent: '#ffb34f', rarity: 'common' },
-  { id: 'thread-fracture', name: 'Thread Fracture', description: 'A luminous crack remembers where the run broke.', visual: 'thread-crack', accent: '#ff315f', rarity: 'uncommon' },
-  { id: 'echo-core', name: 'Echo Core', description: 'Collected voices condensed into a cyan heart.', visual: 'echo-core', accent: '#48f6ff', rarity: 'uncommon' },
-  { id: 'wholesome-halo', name: 'Wholesome Halo', description: 'A rare kind reply refuses to fade.', visual: 'broken-halo', accent: '#f4e58a', rarity: 'rare' },
+  { id: 'alien-eyes', name: 'Alien Eyes', description: 'The watcher now looks back through you.', visual: 'violet-eye', bodyRegion: 'mutation core', accent: '#b66cff', rarity: 'common' },
+  { id: 'reply-burn', name: 'Reply Burn', description: 'Hot reply-chain marks orbit the cloak.', visual: 'reply-scorch', bodyRegion: 'chest and cloak', accent: '#ff426d', rarity: 'common' },
+  { id: 'cat-scratch', name: 'Cat Scratch', description: 'Three bright claw marks cut across the runner.', visual: 'claw-marks', bodyRegion: 'front torso', accent: '#ffb34f', rarity: 'common' },
+  { id: 'thread-fracture', name: 'Thread Fracture', description: 'A luminous crack remembers where the run broke.', visual: 'thread-crack', bodyRegion: 'core shell', accent: '#ff315f', rarity: 'uncommon' },
+  { id: 'echo-core', name: 'Echo Core', description: 'Collected voices condensed into a cyan heart.', visual: 'echo-core', bodyRegion: 'heart core', accent: '#48f6ff', rarity: 'uncommon' },
+  { id: 'wholesome-halo', name: 'Wholesome Halo', description: 'A rare kind reply refuses to fade.', visual: 'broken-halo', bodyRegion: 'crown', accent: '#f4e58a', rarity: 'rare' },
 ]
 
 export const DEATH_CAUSE_TO_MUTATION = {

@@ -20,7 +20,7 @@ export interface CommunityVoteSnapshot {
 export interface CommunityResults {
   sourceDate: string
   votes: CommandVoteCounts
-  winners: { curse: 'cats'; trap: 'drama'; mutation: 'alien' }
+  winners: { curse: 'cats'; trap: 'drama'; blessing: 'wholesome'; mutation: 'alien' }
   tomorrow: DailyRunConfig
 }
 

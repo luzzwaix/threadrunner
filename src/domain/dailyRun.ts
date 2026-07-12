@@ -1,14 +1,16 @@
 export const COMMAND_WHITELIST = {
   curse: ['cats'],
   trap: ['drama'],
+  bless: ['wholesome'],
   mutate: ['alien'],
 } as const
 
 export type CommandKind = keyof typeof COMMAND_WHITELIST
 export type CurseId = (typeof COMMAND_WHITELIST.curse)[number]
 export type TrapId = (typeof COMMAND_WHITELIST.trap)[number]
+export type BlessingId = (typeof COMMAND_WHITELIST.bless)[number]
 export type MutationThemeId = (typeof COMMAND_WHITELIST.mutate)[number]
-export type CommandValue = CurseId | TrapId | MutationThemeId
+export type CommandValue = CurseId | TrapId | BlessingId | MutationThemeId
 
 export interface CommunityCommentInput {
   id: string
@@ -30,6 +32,7 @@ export interface ParsedCommunityCommand {
 export interface CommandVoteCounts {
   curse: Record<CurseId, number>
   trap: Record<TrapId, number>
+  bless: Record<BlessingId, number>
   mutate: Record<MutationThemeId, number>
   total: number
   uniqueVoters: number
@@ -38,12 +41,13 @@ export interface CommandVoteCounts {
 export interface DailyRunConfig {
   curse: CurseId
   trap: TrapId
+  blessing: BlessingId
   mutation: MutationThemeId
   seed: string
   date: string
 }
 
-const COMMAND_PATTERN = /^!(curse|trap|mutate)[\t ]+([a-z][a-z0-9-]*)$/i
+const COMMAND_PATTERN = /^!(curse|trap|bless|mutate)[\t ]+([a-z][a-z0-9-]*)$/i
 
 function isAllowedCommand(kind: CommandKind, value: string): value is CommandValue {
   return (COMMAND_WHITELIST[kind] as readonly string[]).includes(value)
@@ -91,6 +95,7 @@ export function countCommandVotes(commands: readonly ParsedCommunityCommand[]): 
   const votes: CommandVoteCounts = {
     curse: { cats: 0 },
     trap: { drama: 0 },
+    bless: { wholesome: 0 },
     mutate: { alien: 0 },
     total: 0,
     uniqueVoters: 0,
@@ -101,6 +106,7 @@ export function countCommandVotes(commands: readonly ParsedCommunityCommand[]): 
     voters.add(command.voterId)
     if (command.kind === 'curse' && command.value === 'cats') votes.curse.cats += 1
     if (command.kind === 'trap' && command.value === 'drama') votes.trap.drama += 1
+    if (command.kind === 'bless' && command.value === 'wholesome') votes.bless.wholesome += 1
     if (command.kind === 'mutate' && command.value === 'alien') votes.mutate.alien += 1
     votes.total += 1
   }
@@ -136,14 +142,15 @@ export function stableHash(value: string): string {
 
 export function getDailySeed(
   date: Date | string = new Date(),
-  modifiers: Pick<DailyRunConfig, 'curse' | 'trap' | 'mutation'> = {
+  modifiers: Pick<DailyRunConfig, 'curse' | 'trap' | 'blessing' | 'mutation'> = {
     curse: 'cats',
     trap: 'drama',
+    blessing: 'wholesome',
     mutation: 'alien',
   },
 ): string {
   const day = normalizeDailyDate(date)
-  const source = `${day}|${modifiers.curse}|${modifiers.trap}|${modifiers.mutation}`
+  const source = `${day}|${modifiers.curse}|${modifiers.trap}|${modifiers.blessing}|${modifiers.mutation}`
   return `threadrunner-${day}-${stableHash(source)}`
 }
 
@@ -153,12 +160,12 @@ export function calculateTomorrowConfig(votes: CommandVoteCounts, date: Date | s
   // argument in the API makes the selection layer ready for additional approved variants.
   void votes
   const tomorrow = addUtcDays(normalizeDailyDate(date), 1)
-  const modifiers = { curse: 'cats', trap: 'drama', mutation: 'alien' } as const
+  const modifiers = { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' } as const
   return { ...modifiers, date: tomorrow, seed: getDailySeed(tomorrow, modifiers) }
 }
 
 export function getTodayRunConfig(date: Date | string = new Date()): DailyRunConfig {
   const day = normalizeDailyDate(date)
-  const modifiers = { curse: 'cats', trap: 'drama', mutation: 'alien' } as const
+  const modifiers = { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' } as const
   return { ...modifiers, date: day, seed: getDailySeed(day, modifiers) }
 }

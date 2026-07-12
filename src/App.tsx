@@ -2,6 +2,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Float, RoundedBox, Sparkles } from '@react-three/drei'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { threadRunnerAudio, type AudioCue } from './audio/audio'
 import {
   HAZARD_KINDS,
   createDirectorState,
@@ -11,7 +12,15 @@ import {
   type HazardSpawnDescriptor,
   type Lane,
 } from './game/director'
-import { getTodayRunConfig, type DailyRunConfig } from './domain/dailyRun'
+import {
+  LANE_CENTERS,
+  gravityFieldAffectsPlayer,
+  hazardDepthTolerance,
+  hazardLateralDistance,
+  hazardLateralTolerance,
+  laneFloatToX,
+} from './game/collision'
+import { getTodayRunConfig } from './domain/dailyRun'
 import {
   MUTATION_CATALOG,
   getMutationById,
@@ -21,13 +30,13 @@ import {
   loadProfile,
   recordCompletedRun,
   saveProfile,
-  type MutationMemory,
+  type MutationChange,
   type ThreadRunnerProfileV1,
 } from './domain/profile'
 import { localPlatform } from './platform/localPlatform'
 import type { CommunityResults, PlatformUser } from './platform/types'
 
-const LANES = [-2.25, 0, 2.25]
+const LANES = [...LANE_CENTERS]
 const PLAYER_Z = 2.45
 type EmblemTile = 'cat' | 'drama' | 'alien'
 
@@ -133,6 +142,7 @@ type GameEventKind =
   | 'near_miss'
   | 'shield_on'
   | 'shield_break'
+  | 'takeoff'
   | 'landing'
   | 'milestone'
   | 'collision'
@@ -200,8 +210,11 @@ type GameModel = {
   nextMilestone: number
   mutation: number
   mutationIds: MutationId[]
+  mutationDepths: Partial<Record<MutationId, number>>
   deathCause: HazardKind | null
   deathTimer: number
+  deathFocusX: number
+  deathFocusTimer: number
   hitStop: number
   restartTimer: number
   flash: number
@@ -294,7 +307,8 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
     comboPulse: 0, switchPulse: 0, switchDirection: 0, restartPulse: 0, distortion: 0,
     lean: 0, speed: 12.8, distance: 0, echo: 0, echoesCollected: 0, echoGain: 1,
     comboCount: 0, comboMultiplier: 1, comboTimer: 0, nearMisses: 0, shieldTimer: 0,
-    milestone: 0, milestonePulse: 0, nextMilestone: 100, mutation, mutationIds: [], deathCause: null, deathTimer: 0,
+    milestone: 0, milestonePulse: 0, nextMilestone: 100, mutation, mutationIds: [], mutationDepths: {}, deathCause: null, deathTimer: 0,
+    deathFocusX: 0, deathFocusTimer: 0,
     hitStop: 0, restartTimer: 0, flash: 0, shake: 0, pop: 0, echoPulse: 0, popSide: 0,
     director: runtime.director, pendingHazards: runtime.pendingHazards, hazards: runtime.hazards,
     pickups: makePickups(), eventCounter: 0, events: [], qaIndex: 0, qaFrozen: false,
@@ -337,6 +351,8 @@ function restart(model: GameModel) {
   model.nextMilestone = 100
   model.deathCause = null
   model.deathTimer = 0
+  model.deathFocusX = 0
+  model.deathFocusTimer = 0
   model.hitStop = 0
   model.restartTimer = 0
   model.flash = 0
@@ -350,11 +366,13 @@ function restart(model: GameModel) {
   emitGameEvent(model, 'restart')
 }
 
-function kill(model: GameModel, cause: HazardKind) {
+function kill(model: GameModel, cause: HazardKind, focusX: number) {
   if (model.mode !== 'running') return
   model.mode = 'dying'
   model.deathCause = cause
   model.deathTimer = 0.82
+  model.deathFocusX = focusX
+  model.deathFocusTimer = 0.24
   model.hitStop = 0.085
   model.flash = 0.34
   model.shake = 0.48
@@ -422,17 +440,11 @@ function currentBlockedLanes(hazard: Hazard): readonly Lane[] {
 }
 
 function jumpClearsHazard(hazard: Hazard, jumpY: number) {
-  if (hazard.kind === 'yarn_ball') return jumpY > 0.76
+  if (hazard.kind === 'yarn_ball') return jumpY > 0.82
   if (hazard.kind === 'laser_sweep') return jumpY > 0.92
   if (hazard.kind === 'argument_burst') return jumpY > 1.02
   if (hazard.kind === 'watching_eye') return jumpY > 1.08
   return false
-}
-
-function hazardZTolerance(kind: HazardKind) {
-  if (kind === 'reply_wall' || kind === 'thread_split') return 0.96
-  if (kind === 'gravity_distortion' || kind === 'orbiting_shards') return 1.02
-  return 0.82
 }
 
 function updateModel(model: GameModel, rawDt: number) {
@@ -451,6 +463,7 @@ function updateModel(model: GameModel, rawDt: number) {
   model.switchPulse = Math.max(0, model.switchPulse - dt * 3.4)
   model.restartPulse = Math.max(0, model.restartPulse - dt * 2.8)
   model.milestonePulse = Math.max(0, model.milestonePulse - dt)
+  model.deathFocusTimer = Math.max(0, model.deathFocusTimer - dt)
   model.shieldTimer = Math.max(0, model.shieldTimer - dt)
   model.comboTimer = Math.max(0, model.comboTimer - dt)
   if (model.comboTimer === 0 && model.comboCount > 0) {
@@ -479,7 +492,7 @@ function updateModel(model: GameModel, rawDt: number) {
     if (model.deathTimer <= 0) model.mode = 'dead'
   } else {
     model.speed = Math.min(18.8, 12.8 + model.distance * 0.008)
-    const distortionHazard = model.hazards.find((hazard) => hazard.kind === 'gravity_distortion' && Math.abs(hazard.z - PLAYER_Z) < 5.2)
+    const distortionHazard = model.hazards.find((hazard) => gravityFieldAffectsPlayer(hazard, model.playerX, PLAYER_Z))
     model.distortion = THREE.MathUtils.damp(model.distortion, distortionHazard ? 1 : 0, 7, dt)
     if (distortionHazard?.motion.type === 'gravity_distortion') {
       const pullX = LANES[distortionHazard.motion.pullTowardLane]
@@ -500,6 +513,7 @@ function updateModel(model: GameModel, rawDt: number) {
       model.jumpV = 8.45
       model.takeoffPulse = 0.16
       model.jumpBuffer = 0
+      emitGameEvent(model, 'takeoff')
     }
     if (model.jumpY > 0 || model.jumpV > 0) {
       const gravityScale = distortionHazard?.motion.type === 'gravity_distortion' ? distortionHazard.motion.gravityScale : 1
@@ -580,10 +594,10 @@ function updateModel(model: GameModel, rawDt: number) {
   }
 
   for (const hazard of model.hazards) {
-    const blocked = currentBlockedLanes(hazard)
-    const closestLaneDistance = Math.min(...blocked.map((lane) => Math.abs(LANES[lane] - model.playerX)))
-    const atCollisionPlane = Math.abs(hazard.z - PLAYER_Z) <= hazardZTolerance(hazard.kind)
-    const threatened = closestLaneDistance < 0.88
+    const closestLaneDistance = hazardLateralDistance(hazard, model.playerX)
+    const lateralTolerance = hazardLateralTolerance(hazard.kind)
+    const atCollisionPlane = Math.abs(hazard.z - PLAYER_Z) <= hazardDepthTolerance(hazard.kind)
+    const threatened = closestLaneDistance < lateralTolerance
     const jumpedClear = jumpClearsHazard(hazard, model.jumpY)
     if (hazard.z >= PLAYER_Z - 0.08 && threatened && jumpedClear && !hazard.resolved) {
       model.nearMisses += 1
@@ -602,12 +616,15 @@ function updateModel(model: GameModel, rawDt: number) {
         emitGameEvent(model, 'shield_break', { hazardKind: hazard.kind })
       } else {
         hazard.resolved = true
-        kill(model, hazard.kind)
+        const focusX = hazard.motion.type === 'roll_lane_change' || hazard.motion.type === 'crouch_pounce'
+          ? laneFloatToX(hazard.laneFloat)
+          : LANES[hazard.primaryLane]
+        kill(model, hazard.kind, focusX)
         break
       }
     }
     if (hazard.z > PLAYER_Z + 0.95 && !hazard.resolved) {
-      if (jumpedClear || closestLaneDistance < 1.5) {
+      if (jumpedClear || closestLaneDistance < lateralTolerance + 0.42) {
         model.nearMisses += 1
         model.nearMissPulse = 1
         emitGameEvent(model, 'near_miss', { hazardKind: hazard.kind })
@@ -625,11 +642,11 @@ function updateModel(model: GameModel, rawDt: number) {
 type ScenePresentation = 'run' | 'reveal' | 'memory' | 'idle'
 
 function CameraRig({ model, presentation }: { model: GameModel; presentation: ScenePresentation }) {
-  const { camera } = useThree()
+  const { camera, size } = useThree()
   const look = useMemo(() => new THREE.Vector3(), [])
   useFrame((state, dt) => {
     if (presentation !== 'run') {
-      const orbit = presentation === 'memory' ? Math.sin(state.clock.elapsedTime * 0.24) * 0.32 : 0
+      const orbit = presentation === 'memory' ? 0.16 + Math.sin(state.clock.elapsedTime * 0.24) * 0.04 : 0
       camera.position.x = THREE.MathUtils.damp(camera.position.x, orbit, 4.5, dt)
       camera.position.y = THREE.MathUtils.damp(camera.position.y, presentation === 'memory' ? 2.72 : 2.88, 4.5, dt)
       camera.position.z = THREE.MathUtils.damp(camera.position.z, presentation === 'memory' ? 7.05 : 7.45, 4.5, dt)
@@ -640,10 +657,15 @@ function CameraRig({ model, presentation }: { model: GameModel; presentation: Sc
     const shake = model.shake > 0 ? model.shake * 0.12 : 0
     const jitterX = Math.sin(model.shake * 181) * shake
     const jitterY = Math.cos(model.shake * 147) * shake
-    camera.position.x = THREE.MathUtils.damp(camera.position.x, model.playerX * 0.09 + jitterX, 5, dt)
+    const causeFocus = THREE.MathUtils.clamp(model.deathFocusTimer / 0.24, 0, 1)
+    const narrow = size.width / Math.max(1, size.height) < 0.7
+    const followFactor = narrow ? 0.68 : 0.09
+    const lookFactor = narrow ? 0.46 : 0.12
+    const focusX = THREE.MathUtils.lerp(model.playerX * followFactor, model.deathFocusX * (narrow ? 0.72 : 0.24), causeFocus)
+    camera.position.x = THREE.MathUtils.damp(camera.position.x, focusX + jitterX, 5, dt)
     camera.position.y = THREE.MathUtils.damp(camera.position.y, 3.72 + model.jumpY * 0.04 + jitterY, 5, dt)
-    camera.position.z = THREE.MathUtils.damp(camera.position.z, 9.45, 5, dt)
-    look.set(model.playerX * 0.12, 1.15, -2.35)
+    camera.position.z = THREE.MathUtils.damp(camera.position.z, 9.72 - causeFocus * 0.16, 5, dt)
+    look.set(THREE.MathUtils.lerp(model.playerX * lookFactor, model.deathFocusX * (narrow ? 0.6 : 0.36), causeFocus), 1.15, THREE.MathUtils.lerp(-2.35, PLAYER_Z - 0.7, causeFocus))
     camera.lookAt(look)
   })
   return null
@@ -757,7 +779,16 @@ function TunnelArchitecture() {
   )
 }
 
-function Runner({ model, presentation = 'run' }: { model: GameModel; presentation?: ScenePresentation }) {
+const MUTATION_FOCUS_POSITIONS: Record<MutationId, [number, number, number]> = {
+  'alien-eyes': [0, 1.18, 0.82],
+  'reply-burn': [0.42, 1.22, 0.76],
+  'cat-scratch': [-0.36, 1.15, 0.78],
+  'thread-fracture': [0.08, 1.08, 0.8],
+  'echo-core': [0, 1.12, 0.84],
+  'wholesome-halo': [0, 2.32, 0.2],
+}
+
+function Runner({ model, presentation = 'run', selectedMutationId }: { model: GameModel; presentation?: ScenePresentation; selectedMutationId?: MutationId | null }) {
   const root = useRef<THREE.Group>(null)
   const torso = useRef<THREE.Group>(null)
   const head = useRef<THREE.Group>(null)
@@ -770,6 +801,8 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
   const rightScarf = useRef<THREE.Group>(null)
   const core = useRef<THREE.Group>(null)
   const mutationCore = useRef<THREE.Group>(null)
+  const mutationFocus = useRef<THREE.Group>(null)
+  const alienDepthScale = 1 + Math.min(4, Math.max(1, model.mutationDepths['alien-eyes'] ?? 1) - 1) * 0.055
 
   useFrame((state, dt) => {
     if (!root.current || !torso.current || !head.current || !cloak.current || !leftArm.current || !rightArm.current || !leftLeg.current || !rightLeg.current || !leftScarf.current || !rightScarf.current || !core.current) return
@@ -793,12 +826,12 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
     const recovery = model.restartPulse
     const airborneStretch = model.jumpY > 0 ? Math.min(0.14, Math.abs(model.jumpV) * 0.012) : 0
     const squash = landing * 0.17 + takeoff * 0.08
-    const baseScale = presentation === 'memory' ? 0.88 : presentation === 'reveal' ? 0.82 : 0.72
+    const baseScale = presentation === 'memory' ? 0.88 : presentation === 'reveal' ? 0.82 : 0.67
 
     root.current.position.set(model.playerX, 0.3 + model.jumpY + bob - deathProgress * 0.22, PLAYER_Z)
     root.current.rotation.z = showcase ? 0 : model.lean + deathProgress * 0.72 - nearMissReact * 0.16 * (model.switchDirection || 1)
     root.current.rotation.x = showcase ? 0 : deathProgress * 1.16 + (running ? Math.sin(phase) * 0.025 : 0) - recovery * 0.12
-    if (presentation === 'memory') root.current.rotation.y = state.clock.elapsedTime * 0.24 + 0.34
+    if (presentation === 'memory') root.current.rotation.y = 0.5 + Math.sin(state.clock.elapsedTime * 0.28) * 0.16
     else if (presentation === 'reveal') root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, -0.34, 5, dt)
     else if (presentation === 'idle') root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, 0.18, 5, dt)
     else root.current.rotation.y = THREE.MathUtils.damp(root.current.rotation.y, switchAnticipation * 0.13 + nearMissReact * 0.09, 11, dt)
@@ -836,12 +869,19 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
     core.current.rotation.z = state.clock.elapsedTime * 0.18
     if (mutationCore.current) {
       const mutationScale = 1 + model.mutationPulse * 0.52 + Math.sin(state.clock.elapsedTime * 4.2) * 0.07
-      mutationCore.current.scale.setScalar(mutationScale)
+      mutationCore.current.scale.setScalar(mutationScale * alienDepthScale)
       mutationCore.current.rotation.z = -state.clock.elapsedTime * 0.32
+    }
+    if (mutationFocus.current) {
+      mutationFocus.current.rotation.y = state.clock.elapsedTime * 0.72
+      mutationFocus.current.scale.setScalar(0.9 + Math.sin(state.clock.elapsedTime * 4.1) * 0.12)
     }
   })
 
   const hasMutation = (id: MutationId) => model.mutationIds.includes(id)
+  const showMutation = (id: MutationId) => hasMutation(id) && (presentation !== 'run' || model.mutationIds.at(-1) === id)
+  const mutationDepth = (id: MutationId) => Math.max(1, model.mutationDepths[id] ?? 1)
+  const depthScale = (id: MutationId) => 1 + Math.min(4, mutationDepth(id) - 1) * 0.055
   const mutated = model.mutationIds.length > 0
   return (
     <group ref={root}>
@@ -944,13 +984,15 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
         <pointLight color="#43e9ff" intensity={2.1} distance={3.1} />
       </group>
 
-      {hasMutation('alien-eyes') && (
-        <group ref={mutationCore} position={[0, 1.1, 0.7]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]} scale={[1, 0.72, 1]}>
-            <torusGeometry args={[0.39, 0.085, 8, 24]} />
-            <meshStandardMaterial color="#a34dff" emissive="#731cce" emissiveIntensity={1.7} toneMapped={false} />
-          </mesh>
-          <mesh scale={[0.28, 0.18, 0.1]}>
+      {showMutation('alien-eyes') && (
+        <group ref={mutationCore} position={[0, 1.1, 0.7]} scale={depthScale('alien-eyes')}>
+          {presentation !== 'run' && (
+            <mesh rotation={[Math.PI / 2, 0, 0]} scale={[1, 0.72, 1]}>
+              <torusGeometry args={[0.39, 0.085, 8, 24]} />
+              <meshStandardMaterial color="#a34dff" emissive="#731cce" emissiveIntensity={1.7} toneMapped={false} />
+            </mesh>
+          )}
+          <mesh scale={presentation === 'run' ? [0.2, 0.13, 0.08] : [0.28, 0.18, 0.1]}>
             <sphereGeometry args={[1, 14, 10]} />
             <meshBasicMaterial color="#ff55d5" toneMapped={false} />
           </mesh>
@@ -961,8 +1003,8 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
         </group>
       )}
 
-      {hasMutation('cat-scratch') && (
-        <group position={[0, 1.12, 0.72]} rotation={[0, 0, -0.32]}>
+      {showMutation('cat-scratch') && (
+        <group position={[0, 1.12, 0.72]} rotation={[0, 0, -0.32]} scale={[depthScale('cat-scratch'), 1, 1]}>
           {[-0.2, 0, 0.2].map((y, index) => (
             <mesh key={y} position={[index * 0.06 - 0.06, y, 0]} rotation={[0, 0, 0.2]}>
               <boxGeometry args={[0.9, 0.065, 0.045]} />
@@ -972,19 +1014,19 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
         </group>
       )}
 
-      {hasMutation('reply-burn') && (
-        <group position={[0, 1.12, 0.69]}>
-          {[-0.32, 0.1, 0.46].map((rotation, index) => (
+      {showMutation('reply-burn') && (
+        <group position={[0, 1.12, 0.69]} scale={depthScale('reply-burn')}>
+          {(presentation === 'run' ? [0.1] : [-0.32, 0.1, 0.46]).map((rotation, index) => (
             <mesh key={rotation} rotation={[Math.PI / 2, rotation, index * 0.62]} scale={[1, 0.72, 1]}>
-              <torusGeometry args={[0.52 + index * 0.08, 0.045, 6, 20, Math.PI * 0.64]} />
+              <torusGeometry args={[presentation === 'run' ? 0.43 : 0.52 + index * 0.08, presentation === 'run' ? 0.032 : 0.045, 6, 20, Math.PI * 0.64]} />
               <meshStandardMaterial color="#ff5a78" emissive="#d31549" emissiveIntensity={1.8} toneMapped={false} />
             </mesh>
           ))}
         </group>
       )}
 
-      {hasMutation('thread-fracture') && (
-        <group position={[0.04, 1.15, 0.74]} rotation={[0, 0, -0.12]}>
+      {showMutation('thread-fracture') && (
+        <group position={[0.04, 1.15, 0.74]} rotation={[0, 0, -0.12]} scale={depthScale('thread-fracture')}>
           {[
             { position: [-0.18, 0.34, 0] as [number, number, number], rotation: -0.56 },
             { position: [0.03, 0.08, 0] as [number, number, number], rotation: 0.7 },
@@ -998,13 +1040,13 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
         </group>
       )}
 
-      {hasMutation('echo-core') && (
-        <group position={[0, 1.12, 0.73]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
+      {showMutation('echo-core') && (
+        <group position={[0, 1.12, 0.73]} scale={depthScale('echo-core')}>
+          {presentation !== 'run' && <mesh rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.54, 0.052, 7, 28]} />
             <meshBasicMaterial color="#91fbff" transparent opacity={0.88} toneMapped={false} />
-          </mesh>
-          {Array.from({ length: 4 }, (_, index) => {
+          </mesh>}
+          {Array.from({ length: presentation === 'run' ? 0 : 4 }, (_, index) => {
             const angle = (index / 4) * Math.PI * 2
             return (
               <mesh key={index} position={[Math.cos(angle) * 0.58, Math.sin(angle) * 0.58, 0]} rotation={[0, 0, angle + Math.PI / 4]}>
@@ -1013,11 +1055,17 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
               </mesh>
             )
           })}
+          {presentation === 'run' && (
+            <mesh rotation={[0, 0, Math.PI / 4]} scale={[0.16, 0.16, 0.08]}>
+              <octahedronGeometry args={[1, 0]} />
+              <meshBasicMaterial color="#b9ffff" toneMapped={false} />
+            </mesh>
+          )}
         </group>
       )}
 
-      {hasMutation('wholesome-halo') && (
-        <group position={[0, 2.42, 0]} rotation={[Math.PI / 2, 0, 0.08]}>
+      {hasMutation('wholesome-halo') && presentation !== 'run' && (
+        <group position={[0, 2.42, 0]} rotation={[Math.PI / 2, 0, 0.08]} scale={depthScale('wholesome-halo')}>
           <mesh rotation={[0, 0, 0.14]}>
             <torusGeometry args={[0.58, 0.055, 7, 26, Math.PI * 1.55]} />
             <meshStandardMaterial color="#fff3a1" emissive="#e0ba3c" emissiveIntensity={1.65} toneMapped={false} />
@@ -1030,15 +1078,27 @@ function Runner({ model, presentation = 'run' }: { model: GameModel; presentatio
       )}
 
       {model.shieldTimer > 0 && (
-        <group position={[0, 1.02, 0]} scale={[1.18, 1.46, 0.92]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.92, 0.035, 7, 30]} />
-            <meshBasicMaterial color="#7cf5ff" transparent opacity={0.72} toneMapped={false} />
+        <group position={[0, 1.04, 0]} scale={[1.22, 1.48, 0.94]}>
+          <mesh>
+            <icosahedronGeometry args={[0.98, 1]} />
+            <meshBasicMaterial color="#ffc75d" wireframe transparent opacity={0.58} depthWrite={false} toneMapped={false} />
           </mesh>
-          <mesh rotation={[0, Math.PI / 2, 0]}>
-            <torusGeometry args={[0.92, 0.028, 7, 30]} />
-            <meshBasicMaterial color="#8d79ff" transparent opacity={0.58} toneMapped={false} />
+          {[[-0.72, 0.42], [0.72, 0.42], [-0.52, -0.62], [0.52, -0.62]].map(([x, y], index) => (
+            <mesh key={index} position={[x, y, 0.3]} rotation={[0, 0, Math.PI / 4]}>
+              <octahedronGeometry args={[0.08, 0]} />
+              <meshBasicMaterial color="#fff0a8" toneMapped={false} />
+            </mesh>
+          ))}
+        </group>
+      )}
+
+      {presentation === 'memory' && selectedMutationId && hasMutation(selectedMutationId) && (
+        <group ref={mutationFocus} position={MUTATION_FOCUS_POSITIONS[selectedMutationId]}>
+          <mesh rotation={[0, 0, Math.PI / 4]}>
+            <octahedronGeometry args={[0.09, 0]} />
+            <meshBasicMaterial color={getMutationById(selectedMutationId).accent} toneMapped={false} />
           </mesh>
+          <pointLight color={getMutationById(selectedMutationId).accent} intensity={2.4} distance={1.25} />
         </group>
       )}
     </group>
@@ -1054,28 +1114,46 @@ function HazardTelegraph({ hazard }: { hazard: Hazard }) {
   useFrame((state) => {
     if (!root.current) return
     root.current.visible = hazard.z > -23 && hazard.z < PLAYER_Z + 2
-    const pulse = 1 + Math.sin(state.clock.elapsedTime * 8 + hazard.poolId) * (hazard.warned ? 0.1 : 0.035)
-    root.current.scale.setScalar(pulse)
+    const pulse = 1 + Math.sin(state.clock.elapsedTime * 8 + hazard.poolId) * (hazard.warned ? 0.045 : 0.018)
+    root.current.scale.set(pulse, 1, 1)
   })
-  const lanes = currentBlockedLanes(hazard)
+  const lanes = hazard.motion.type === 'roll_lane_change'
+    ? [...new Set([hazard.motion.fromLane, hazard.motion.toLane])]
+    : hazard.motion.type === 'crouch_pounce'
+      ? [...new Set([hazard.motion.fromLane, hazard.motion.landingLane])]
+      : [...hazard.blockedLanes]
   return (
     <group ref={root}>
       {lanes.map((lane) => (
         <group key={lane} position={[LANES[lane], 0, 0]}>
-          <mesh position={[0, 0.016, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[0.83, 24]} />
-            <meshBasicMaterial color="#02030a" transparent opacity={0.5} depthWrite={false} />
+          <mesh position={[0, 0.022, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[1.5, 2.45]} />
+            <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.13 : 0.055} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
           </mesh>
-          <mesh position={[0, 0.039, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.66, 0.93, 28]} />
-            <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.72 : 0.3} side={THREE.DoubleSide} toneMapped={false} />
-          </mesh>
-          <mesh position={[0, 0.045, -0.72]} rotation={[-Math.PI / 2, 0, 0]}>
-            <coneGeometry args={[0.18, 0.48, 3]} />
-            <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.9 : 0.36} toneMapped={false} />
-          </mesh>
+          {[-0.7, 0, 0.7].map((z, index) => (
+            <mesh key={z} position={[0, 0.047, z]} rotation={[-Math.PI / 2, 0, Math.PI]} scale={[1, 1 + index * 0.08, 1]}>
+              <coneGeometry args={[0.2, 0.46, 3]} />
+              <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.92 - index * 0.14 : 0.3} depthWrite={false} toneMapped={false} />
+            </mesh>
+          ))}
+          {[-0.72, 0.72].map((x) => (
+            <mesh key={x} position={[x, 0.052, 0]}>
+              <boxGeometry args={[0.035, 0.025, 2.4]} />
+              <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.68 : 0.22} toneMapped={false} />
+            </mesh>
+          ))}
         </group>
       ))}
+      {(hazard.motion.type === 'roll_lane_change' || hazard.motion.type === 'crouch_pounce') && (
+        <mesh
+          position={[(laneFloatToX(hazard.motion.fromLane) + laneFloatToX(hazard.motion.type === 'roll_lane_change' ? hazard.motion.toLane : hazard.motion.landingLane)) / 2, 0.055, 0.95]}
+          rotation={[-Math.PI / 2, 0, Math.PI]}
+          scale={[1.4, 1, 1]}
+        >
+          <coneGeometry args={[0.19, 0.5, 3]} />
+          <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={0.92} depthWrite={false} toneMapped={false} />
+        </mesh>
+      )}
     </group>
   )
 }
@@ -1083,97 +1161,163 @@ function HazardTelegraph({ hazard }: { hazard: Hazard }) {
 function CatPounceHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
-  const tail = useRef<THREE.Mesh>(null)
+  const head = useRef<THREE.Group>(null)
+  const tail = useRef<THREE.Group>(null)
   const eyes = useRef<THREE.Group>(null)
+  const paws = useRef<THREE.Group>(null)
   useFrame((state) => {
-    if (!root.current || !body.current || !tail.current || !eyes.current) return
-    const approach = THREE.MathUtils.clamp((hazard.z + 10) / 12.45, 0, 1)
-    const launch = smoothstep((approach - 0.52) / 0.35)
-    root.current.position.x = LANES[THREE.MathUtils.clamp(Math.round(hazard.laneFloat), 0, 2)]
-    body.current.position.y = -Math.min(approach, 0.5) * 0.18 + Math.sin(launch * Math.PI) * 1.1
-    body.current.rotation.x = -launch * 0.42
-    body.current.scale.set(1 + approach * 0.05, 1 - Math.max(0, 0.5 - launch) * 0.18, 1 + approach * 0.04)
-    tail.current.rotation.z = 0.2 + Math.sin(state.clock.elapsedTime * 4.2) * 0.28
-    eyes.current.scale.setScalar(hazard.warned ? 1.15 + Math.sin(state.clock.elapsedTime * 12) * 0.28 : 0.9)
+    if (!root.current || !body.current || !head.current || !tail.current || !eyes.current || !paws.current) return
+    const approach = THREE.MathUtils.clamp((hazard.z + 11.5) / (PLAYER_Z + 11.5), 0, 1)
+    const crouch = hazard.warned ? smoothstep(approach / 0.42) * (1 - smoothstep((approach - 0.42) / 0.18)) : 0
+    const launch = smoothstep((approach - 0.48) / 0.34)
+    const landing = smoothstep((approach - 0.84) / 0.16)
+    const arc = Math.sin(launch * Math.PI) * 1.18
+    const recoil = Math.sin(landing * Math.PI) * 0.13
+    const flash = hazard.warned ? Math.max(0, 1 - Math.abs(approach - 0.42) / 0.16) : 0
+    root.current.position.x = laneFloatToX(hazard.laneFloat)
+    body.current.position.y = arc - crouch * 0.16 - recoil
+    body.current.rotation.x = -launch * 0.34 + landing * 0.16
+    body.current.scale.set(1 + crouch * 0.14 + landing * 0.08, 1 - crouch * 0.25 + landing * 0.1, 1 + crouch * 0.08)
+    head.current.rotation.x = 0.08 + crouch * 0.18 - launch * 0.25 + landing * 0.12
+    tail.current.rotation.z = -0.28 + Math.sin(state.clock.elapsedTime * 4.2) * 0.19 - crouch * 0.32 + launch * 0.2
+    eyes.current.scale.set(1 + flash * 0.34, 0.86 + flash * 0.48, 1)
+    paws.current.position.z = 0.32 + launch * 0.22
+    paws.current.scale.y = 1 - crouch * 0.2 + landing * 0.16
   })
   return (
     <group ref={root}>
       <group ref={body}>
-        <mesh position={[0, 1.02, 0.62]} rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.42]} castShadow>
-          <cylinderGeometry args={[0.66, 0.72, 0.18, 10]} />
-          <meshStandardMaterial color="#7a3515" emissive="#3d170d" emissiveIntensity={0.45} roughness={0.58} />
+        <mesh position={[0, 0.54, 0]} scale={[0.82, 0.78, 1.02]} castShadow>
+          <dodecahedronGeometry args={[0.62, 0]} />
+          <meshStandardMaterial color="#29245d" emissive="#171239" emissiveIntensity={0.55} roughness={0.62} />
         </mesh>
-        <AtlasBillboard tile="cat" position={[0, 1.02, 0.73]} size={[1.3, 1.3]} renderOrder={4} />
-        <mesh position={[0, 0.45, 0]} scale={[0.76, 0.72, 0.92]} castShadow>
-          <dodecahedronGeometry args={[0.58, 0]} />
-          <meshStandardMaterial color="#d87925" emissive="#59200d" emissiveIntensity={0.32} roughness={0.68} />
-        </mesh>
-        {[-0.32, 0.32].map((x) => (
-          <mesh key={x} position={[x, 1.46, 0.48]} rotation={[0, 0, x < 0 ? -0.18 : 0.18]} castShadow>
-            <coneGeometry args={[0.2, 0.48, 4]} />
-            <meshStandardMaterial color="#f39a35" emissive="#6b2c0c" emissiveIntensity={0.38} />
+        <group ref={head} position={[0, 1.12, 0.2]}>
+          <mesh scale={[1, 0.86, 0.76]} castShadow>
+            <icosahedronGeometry args={[0.7, 1]} />
+            <meshStandardMaterial color="#3c3278" emissive="#21174f" emissiveIntensity={0.65} roughness={0.44} />
           </mesh>
-        ))}
-        <group ref={eyes}>
-          {[-0.26, 0.26].map((x) => (
-            <mesh key={x} position={[x, 1.11, 0.77]} scale={[0.11, 0.07, 0.04]}>
-              <sphereGeometry args={[1, 10, 8]} />
-              <meshBasicMaterial color="#c9ff42" toneMapped={false} />
+          {[-0.4, 0.4].map((x) => (
+            <mesh key={x} position={[x, 0.47, -0.02]} rotation={[0.02, 0, x < 0 ? -0.2 : 0.2]} castShadow>
+              <coneGeometry args={[0.22, 0.58, 4]} />
+              <meshStandardMaterial color="#4d3b89" emissive="#2c155f" emissiveIntensity={0.72} roughness={0.46} />
+            </mesh>
+          ))}
+          {[-0.22, 0.22].map((x) => (
+            <mesh key={x} position={[x, -0.16, 0.54]} scale={[0.28, 0.19, 0.12]}>
+              <dodecahedronGeometry args={[0.42, 0]} />
+              <meshStandardMaterial color="#c84d35" emissive="#7d1e2b" emissiveIntensity={0.72} roughness={0.5} />
+            </mesh>
+          ))}
+          <group ref={eyes} position={[0, 0.08, 0.61]}>
+            {[-0.25, 0.25].map((x) => (
+              <group key={x} position={[x, 0, 0]}>
+                <mesh scale={[0.19, 0.075, 0.045]} rotation={[0, 0, x < 0 ? 0.08 : -0.08]}>
+                  <octahedronGeometry args={[1, 0]} />
+                  <meshBasicMaterial color="#ffb14c" toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 0, 0.045]} scale={[0.035, 0.09, 0.025]}>
+                  <boxGeometry args={[1, 1, 1]} />
+                  <meshBasicMaterial color="#170e2e" />
+                </mesh>
+                <mesh position={[0, 0.2, 0]} rotation={[0, 0, x < 0 ? -0.18 : 0.18]}>
+                  <boxGeometry args={[0.36, 0.07, 0.08]} />
+                  <meshStandardMaterial color="#f06439" emissive="#a32432" emissiveIntensity={1.05} toneMapped={false} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+          <mesh position={[0, -0.18, 0.67]} rotation={[0, 0, Math.PI / 4]} scale={[0.12, 0.09, 0.08]}>
+            <octahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#ff7951" emissive="#b82838" emissiveIntensity={1.1} toneMapped={false} />
+          </mesh>
+        </group>
+        <group ref={paws} position={[0, 0.16, 0.32]}>
+          {[-0.4, 0.4].map((x) => (
+            <mesh key={x} position={[x, 0, 0.28]} scale={[0.5, 0.24, 0.72]} castShadow>
+              <dodecahedronGeometry args={[0.42, 0]} />
+              <meshStandardMaterial color="#d05238" emissive="#6d1d32" emissiveIntensity={0.56} roughness={0.6} />
             </mesh>
           ))}
         </group>
-        <mesh ref={tail} position={[0, 0.68, 0.1]} rotation={[0.15, 0, 0.2]}>
-          <torusGeometry args={[0.5, 0.09, 8, 20, Math.PI * 1.4]} />
-          <meshStandardMaterial color="#e88b31" emissive="#55200d" emissiveIntensity={0.35} />
-        </mesh>
+        <group ref={tail} position={[0.48, 0.68, -0.15]} rotation={[0.18, 0, -0.28]}>
+          {[0, 1, 2, 3].map((segment) => (
+            <mesh key={segment} position={[0.18 + segment * 0.21, 0.08 + segment * 0.11, -segment * 0.03]} rotation={[0, 0, -0.76 + segment * 0.18]} castShadow>
+              <capsuleGeometry args={[0.075 - segment * 0.008, 0.28, 4, 7]} />
+              <meshStandardMaterial color={segment > 2 ? '#d45a3d' : '#443276'} emissive={segment > 2 ? '#762035' : '#241647'} emissiveIntensity={0.58} roughness={0.58} />
+            </mesh>
+          ))}
+        </group>
       </group>
+      <mesh position={[0, 0.025, 0.12]} rotation={[-Math.PI / 2, 0, 0]} scale={[1.1, 0.72, 1]}>
+        <circleGeometry args={[0.72, 18]} />
+        <meshBasicMaterial color="#04030d" transparent opacity={0.58} depthWrite={false} />
+      </mesh>
     </group>
   )
 }
 
 function YarnBallHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
+  const tailCurve = useMemo(() => new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.38, 0.22, 0.16),
+    new THREE.Vector3(0.78, 0.08, 0.28),
+    new THREE.Vector3(1.14, 0.045, 0.04),
+    new THREE.Vector3(1.5, 0.035, 0.22),
+  ]), [])
   useFrame((state) => {
     if (!root.current) return
-    root.current.position.x = THREE.MathUtils.lerp(root.current.position.x, THREE.MathUtils.lerp(LANES[0], LANES[2], hazard.laneFloat / 2), 0.32)
-    root.current.rotation.x = state.clock.elapsedTime * 4.6
-    root.current.rotation.z = state.clock.elapsedTime * 2.9
-    root.current.position.y = 0.05 + Math.abs(Math.sin(state.clock.elapsedTime * 7)) * 0.08
+    const approach = THREE.MathUtils.clamp((hazard.z + 11.5) / (PLAYER_Z + 11.5), 0, 1)
+    const shiftPoint = hazard.motion.type === 'roll_lane_change' ? hazard.motion.laneChangeProgress : 0.5
+    const anticipation = Math.max(0, 1 - Math.abs(approach - (shiftPoint - 0.08)) / 0.12)
+    root.current.position.x = laneFloatToX(hazard.laneFloat)
+    root.current.rotation.x = state.clock.elapsedTime * 4.2
+    root.current.rotation.z = state.clock.elapsedTime * 2.45 + Math.sin(state.clock.elapsedTime * 18) * anticipation * 0.18
+    root.current.position.y = 0.04 + Math.abs(Math.sin(state.clock.elapsedTime * 6.4)) * 0.055
+    root.current.scale.set(1 + anticipation * 0.12, 1 - anticipation * 0.08, 1 + anticipation * 0.08)
   })
   return (
     <group ref={root}>
       <mesh position={[0, 0.58, 0]} castShadow>
-        <icosahedronGeometry args={[0.72, 2]} />
-        <meshStandardMaterial color="#ff5ca8" emissive="#941247" emissiveIntensity={0.68} roughness={0.74} />
+        <icosahedronGeometry args={[0.6, 2]} />
+        <meshStandardMaterial color="#8b2759" emissive="#50143d" emissiveIntensity={0.7} roughness={0.86} />
       </mesh>
-      {[0, 0.9, 1.8].map((rotation) => (
-        <mesh key={rotation} position={[0, 0.58, 0]} rotation={[rotation, rotation * 0.4, rotation * 0.7]}>
-          <torusGeometry args={[0.61, 0.032, 8, 24]} />
-          <meshBasicMaterial color="#ffd0e7" />
+      {[0, 0.48, 0.96, 1.44, 1.92, 2.4].map((rotation, index) => (
+        <mesh key={rotation} position={[0, 0.58, 0]} rotation={[rotation, rotation * 0.58 + 0.2, rotation * 0.84]}>
+          <torusGeometry args={[0.605 + (index % 2) * 0.022, 0.034, 6, 24]} />
+          <meshStandardMaterial color={index % 3 === 0 ? '#ffb16c' : '#f06183'} emissive={index % 3 === 0 ? '#b44b32' : '#9e234f'} emissiveIntensity={0.88} roughness={0.68} />
         </mesh>
       ))}
-      <mesh position={[0.48, 0.16, 0.34]} rotation={[0.2, 0.6, 0]}>
-        <torusGeometry args={[0.54, 0.028, 6, 24, Math.PI]} />
-        <meshBasicMaterial color="#ff8dc4" />
+      <mesh>
+        <tubeGeometry args={[tailCurve, 18, 0.055, 6, false]} />
+        <meshStandardMaterial color="#ffac70" emissive="#a43a3f" emissiveIntensity={0.82} roughness={0.7} />
+      </mesh>
+      <mesh position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1.05, 0.68, 1]}>
+        <circleGeometry args={[0.64, 18]} />
+        <meshBasicMaterial color="#04030d" transparent opacity={0.5} depthWrite={false} />
       </mesh>
     </group>
   )
 }
 
 function LaserSweepHazard({ hazard }: { hazard: Hazard }) {
-  const beamRoot = useRef<THREE.Group>(null)
+  const beamRoots = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
-    if (!beamRoot.current) return
-    const approach = THREE.MathUtils.clamp((hazard.z + 9) / 11.45, 0, 1)
-    beamRoot.current.position.y = hazard.warned ? 0.92 + Math.sin(state.clock.elapsedTime * 14) * 0.025 : 0.08
-    beamRoot.current.scale.y = hazard.warned ? 1 : 0.18
-    beamRoot.current.rotation.z = Math.sin(approach * Math.PI) * 0.035 * (hazard.motion.type === 'laser_sweep' ? hazard.motion.direction : 1)
+    const approach = THREE.MathUtils.clamp((hazard.z + 12) / (PLAYER_Z + 12), 0, 1)
+    const direction = hazard.motion.type === 'laser_sweep' ? hazard.motion.direction : 1
+    const sweep = hazard.warned ? smoothstep((approach - 0.38) / 0.48) : 0
+    beamRoots.current.forEach((beamRoot, index) => {
+      if (!beamRoot) return
+      beamRoot.position.x = THREE.MathUtils.lerp(-0.72 * direction, 0.72 * direction, sweep)
+      beamRoot.position.y = hazard.warned ? 0.04 + Math.sin(state.clock.elapsedTime * 14 + index) * 0.025 : -0.74
+      beamRoot.scale.y = hazard.warned ? 1 : 0.18
+      beamRoot.rotation.z = (sweep - 0.5) * 0.18 * direction
+    })
   })
   return (
     <group>
-      {hazard.blockedLanes.map((lane) => (
+      {hazard.blockedLanes.map((lane, laneIndex) => (
         <group key={lane} position={[LANES[lane], 0, 0]}>
-          <group ref={lane === hazard.blockedLanes[0] ? beamRoot : undefined}>
+          <group ref={(node) => { beamRoots.current[laneIndex] = node }}>
             <mesh position={[0, 0.88, 0]} castShadow>
               <boxGeometry args={[2.05, 0.11, 0.18]} />
               <meshBasicMaterial color="#ff4d6e" toneMapped={false} />
@@ -1207,17 +1351,44 @@ function LaserSweepHazard({ hazard }: { hazard: Hazard }) {
 
 function ReplyWallHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
+  const panels = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
     if (!root.current) return
     root.current.rotation.z = hazard.warned ? Math.sin(state.clock.elapsedTime * 13) * 0.022 : 0
-    root.current.children.forEach((child, index) => {
-      child.position.y = 1.28 + (hazard.warned ? Math.sin(state.clock.elapsedTime * 7 + index) * 0.05 : 0)
+    const approach = THREE.MathUtils.clamp((hazard.z + 13) / (PLAYER_Z + 13), 0, 1)
+    const openingLane = hazard.motion.type === 'reply_wall_open' ? hazard.motion.openingLane : hazard.safeLanes[0]
+    const unlock = hazard.warned ? smoothstep((approach - 0.08) / 0.46) : 0
+    panels.current.forEach((panel, index) => {
+      if (!panel) return
+      const lane = hazard.blockedLanes[index]
+      const direction = Math.sign(LANES[lane] - LANES[openingLane]) || 1
+      panel.position.x = LANES[lane] - direction * (1 - unlock) * 0.28
+      panel.position.y = 1.28 + (hazard.warned ? Math.sin(state.clock.elapsedTime * 7 + index) * 0.05 : 0)
+      panel.rotation.z = (1 - unlock) * direction * -0.1
     })
   })
   return (
     <group ref={root}>
+      {hazard.safeLanes.slice(0, 1).map((lane) => (
+        <group key={`opening-${lane}`} position={[LANES[lane], 0.045, 0.1]}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[1.72, 2.22]} />
+            <meshBasicMaterial color="#091126" transparent opacity={0.92} depthWrite={false} side={THREE.DoubleSide} />
+          </mesh>
+          {[-0.78, 0.78].map((x) => (
+            <mesh key={x} position={[x, 0.025, 0]}>
+              <boxGeometry args={[0.045, 0.035, 2.16]} />
+              <meshBasicMaterial color="#63e9ff" transparent opacity={hazard.warned ? 0.88 : 0.42} toneMapped={false} />
+            </mesh>
+          ))}
+          <mesh position={[0, 0.04, 0.66]} rotation={[-Math.PI / 2, 0, Math.PI]}>
+            <coneGeometry args={[0.22, 0.54, 3]} />
+            <meshBasicMaterial color="#63e9ff" transparent opacity={hazard.warned ? 0.9 : 0.5} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
       {hazard.blockedLanes.map((lane, index) => (
-        <group key={lane} position={[LANES[lane], 1.28, 0]}>
+        <group key={lane} ref={(node) => { panels.current[index] = node }} position={[LANES[lane], 1.28, 0]}>
           <RoundedBox args={[1.84, 2.52, 0.5]} radius={0.17} smoothness={3} castShadow>
             <meshStandardMaterial color="#681b35" emissive="#571026" emissiveIntensity={0.74} metalness={0.18} roughness={0.5} />
           </RoundedBox>
@@ -1269,15 +1440,24 @@ function ArgumentBurstHazard({ hazard }: { hazard: Hazard }) {
 
 function ThreadSplitHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
+  const blocks = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
     if (!root.current) return
-    const split = hazard.warned ? 1 + Math.sin(state.clock.elapsedTime * 8) * 0.035 : 0.65
-    root.current.scale.x = split
+    const approach = THREE.MathUtils.clamp((hazard.z + 13) / (PLAYER_Z + 13), 0, 1)
+    const splitProgress = hazard.warned ? smoothstep((approach - 0.14) / 0.46) : 0
+    const sourceLane = hazard.motion.type === 'thread_split' ? hazard.motion.openingLane : 1
+    blocks.current.forEach((block, index) => {
+      if (!block) return
+      const lane = hazard.blockedLanes[index]
+      block.position.x = THREE.MathUtils.lerp(LANES[sourceLane], LANES[lane], splitProgress)
+      block.rotation.z = (index ? 0.1 : -0.1) * splitProgress
+      block.scale.setScalar(0.72 + splitProgress * 0.28 + Math.sin(state.clock.elapsedTime * 8 + index) * 0.018)
+    })
   })
   return (
     <group ref={root}>
       {hazard.blockedLanes.map((lane, index) => (
-        <group key={lane} position={[LANES[lane], 1.02, 0]} rotation={[0, 0, lane < 1 ? -0.1 : 0.1]}>
+        <group key={lane} ref={(node) => { blocks.current[index] = node }} position={[LANES[lane], 1.02, 0]}>
           <RoundedBox args={[1.76, 1.92, 0.56]} radius={0.13} smoothness={3} castShadow>
             <meshStandardMaterial color={index % 2 ? '#7d1835' : '#93203e'} emissive="#5f102c" emissiveIntensity={0.8} roughness={0.48} />
           </RoundedBox>
@@ -1301,14 +1481,19 @@ function WatchingEyeHazard({ hazard }: { hazard: Hazard }) {
   const root = useRef<THREE.Group>(null)
   const ring = useRef<THREE.Mesh>(null)
   const orbit = useRef<THREE.Group>(null)
+  const attackZone = useRef<THREE.Group>(null)
   useFrame((state) => {
-    if (!root.current || !ring.current || !orbit.current) return
+    if (!root.current || !ring.current || !orbit.current || !attackZone.current) return
     root.current.position.x = LANES[hazard.primaryLane]
     root.current.position.y = 1.28 + Math.sin(state.clock.elapsedTime * 2.8) * 0.12
+    const approach = THREE.MathUtils.clamp((hazard.z + 12) / (PLAYER_Z + 12), 0, 1)
+    const fire = hazard.warned ? smoothstep((approach - 0.48) / 0.34) : 0
     const pulse = 1 + Math.sin(state.clock.elapsedTime * (hazard.warned ? 9 : 4.4)) * (hazard.warned ? 0.13 : 0.06)
     ring.current.rotation.z = state.clock.elapsedTime * 0.55
     ring.current.scale.setScalar(pulse)
     orbit.current.rotation.z = -state.clock.elapsedTime * 0.92
+    attackZone.current.visible = fire > 0.02
+    attackZone.current.scale.set(0.72 + fire * 0.28, Math.max(0.02, fire), 0.72 + fire * 0.28)
   })
   return (
     <group ref={root}>
@@ -1336,6 +1521,16 @@ function WatchingEyeHazard({ hazard }: { hazard: Hazard }) {
           )
         })}
       </group>
+      <group ref={attackZone} position={[0, -0.72, 0.04]}>
+        <mesh>
+          <cylinderGeometry args={[0.18, 0.62, 1.45, 12, 1, true]} />
+          <meshBasicMaterial color="#b860ff" transparent opacity={0.34} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, -0.73, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.42, 0.72, 24]} />
+          <meshBasicMaterial color="#c86fff" transparent opacity={0.72} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+      </group>
     </group>
   )
 }
@@ -1345,31 +1540,35 @@ function GravityDistortionHazard({ hazard }: { hazard: Hazard }) {
   useFrame((state) => {
     roots.current.forEach((root, index) => {
       if (!root) return
-      root.rotation.z = state.clock.elapsedTime * (index % 2 ? -0.8 : 0.8)
-      const pulse = 1 + Math.sin(state.clock.elapsedTime * 5 + index) * 0.08
-      root.scale.setScalar(pulse)
+      const pulse = 1 + Math.sin(state.clock.elapsedTime * 5 + index) * 0.055
+      root.rotation.y = Math.sin(state.clock.elapsedTime * 1.9 + index) * 0.18
+      root.scale.set(pulse, 1 / pulse, pulse)
     })
   })
   return (
     <>
       {hazard.blockedLanes.map((lane, index) => (
         <group key={lane} ref={(node) => { roots.current[index] = node }} position={[LANES[lane], 0.85, 0]}>
-          {[0.48, 0.72, 0.96].map((radius, ringIndex) => (
-            <mesh key={radius} rotation={[Math.PI / 2, 0, ringIndex * 0.4]}>
-              <torusGeometry args={[radius, 0.045 + ringIndex * 0.012, 7, 24]} />
-              <meshBasicMaterial color={ringIndex === 1 ? '#58edff' : '#a950ff'} transparent opacity={0.75 - ringIndex * 0.12} toneMapped={false} />
+          {[-0.62, -0.24, 0.24, 0.62].map((x, finIndex) => (
+            <mesh key={x} position={[x, (finIndex % 2 ? 0.18 : -0.08), 0]} rotation={[0, 0, x * -0.48]} castShadow>
+              <tetrahedronGeometry args={[0.32 + (finIndex % 2) * 0.08]} />
+              <meshStandardMaterial color={finIndex % 2 ? '#a957e4' : '#5342a8'} emissive={finIndex % 2 ? '#5d2095' : '#272171'} emissiveIntensity={1.08} roughness={0.36} />
             </mesh>
           ))}
-          <mesh rotation={[0, 0, Math.PI / 4]} castShadow>
-            <octahedronGeometry args={[0.46, 0]} />
-            <meshStandardMaterial color="#512889" emissive="#6c28bd" emissiveIntensity={1.5} roughness={0.3} toneMapped={false} />
+          <mesh position={[0, 0.08, 0.18]} rotation={[0, 0, Math.PI / 4]} castShadow>
+            <octahedronGeometry args={[0.42, 0]} />
+            <meshStandardMaterial color="#c666ef" emissive="#7128bd" emissiveIntensity={1.36} roughness={0.3} toneMapped={false} />
           </mesh>
           {[-0.62, 0.62].map((x) => (
-            <mesh key={x} position={[x, -0.58, 0.18]} rotation={[0, 0, x < 0 ? -Math.PI / 2 : Math.PI / 2]}>
-              <coneGeometry args={[0.14, 0.48, 3]} />
-              <meshBasicMaterial color="#79f1ff" toneMapped={false} />
+            <mesh key={x} position={[x, -0.78, 0.18]} rotation={[-Math.PI / 2, 0, x < 0 ? Math.PI / 2 : -Math.PI / 2]}>
+              <coneGeometry args={[0.15, 0.5, 3]} />
+              <meshBasicMaterial color="#c36cff" transparent opacity={0.88} toneMapped={false} />
             </mesh>
           ))}
+          <mesh position={[0, -0.79, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[1.72, 1.28]} />
+            <meshBasicMaterial color="#7f36b5" transparent opacity={hazard.warned ? 0.18 : 0.07} depthWrite={false} side={THREE.DoubleSide} />
+          </mesh>
         </group>
       ))}
     </>
@@ -1379,30 +1578,39 @@ function GravityDistortionHazard({ hazard }: { hazard: Hazard }) {
 function OrbitingShardsHazard({ hazard }: { hazard: Hazard }) {
   const roots = useRef<(THREE.Group | null)[]>([])
   useFrame((state) => {
+    const approach = THREE.MathUtils.clamp((hazard.z + 13) / (PLAYER_Z + 13), 0, 1)
+    const lock = hazard.warned ? smoothstep((approach - 0.22) / 0.34) : 0
     roots.current.forEach((root, index) => {
       if (!root) return
-      root.rotation.z = state.clock.elapsedTime * (index % 2 ? -1.05 : 1.05)
-      root.position.y = 1.12 + Math.sin(state.clock.elapsedTime * 3.2 + index) * 0.1
+      const direction = index % 2 ? -1 : 1
+      root.position.y = 1.04 + Math.sin(state.clock.elapsedTime * 3.2 + index) * 0.055
+      root.rotation.z = Math.sin(state.clock.elapsedTime * 2.2 + index) * 0.08 * (1 - lock)
+      root.children.forEach((child, shardIndex) => {
+        const column = shardIndex % 2
+        const row = Math.floor(shardIndex / 2)
+        const spread = 0.38 + lock * 0.26
+        child.position.set((column ? 1 : -1) * spread, (row - 1) * 0.58, 0.04 + (column ? 0.05 : -0.03))
+        child.rotation.set(row * 0.46, direction * (0.3 + row * 0.2), (column ? -1 : 1) * (0.34 + lock * 0.28))
+      })
     })
   })
   return (
     <>
       {hazard.blockedLanes.map((lane, laneIndex) => (
-        <group key={lane} ref={(node) => { roots.current[laneIndex] = node }} position={[LANES[lane], 1.12, 0]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.78, 0.08, 7, 24]} />
-            <meshBasicMaterial color="#9d5bff" toneMapped={false} />
-          </mesh>
-          {Array.from({ length: 6 }, (_, index) => {
-            const angle = (index / 6) * Math.PI * 2
-            return (
-              <mesh key={index} position={[Math.cos(angle) * 0.82, Math.sin(angle) * 0.82, 0.08]} rotation={[index * 0.4, index, angle]} castShadow>
-                <tetrahedronGeometry args={[0.3]} />
-                <meshStandardMaterial color={index % 2 ? '#c777ff' : '#61e9ff'} emissive={index % 2 ? '#7028c9' : '#169bc6'} emissiveIntensity={1.25} toneMapped={false} />
-              </mesh>
-            )
-          })}
-          <AtlasBillboard tile="alien" position={[0, 0, 0.22]} size={[0.92, 0.92]} opacity={0.88} renderOrder={4} />
+        <group key={lane} ref={(node) => { roots.current[laneIndex] = node }} position={[LANES[lane], 1.04, 0]}>
+          {Array.from({ length: 6 }, (_, index) => (
+            <mesh key={index} castShadow>
+              <tetrahedronGeometry args={[index < 2 ? 0.38 : 0.32]} />
+              <meshStandardMaterial
+                color={index % 2 ? '#b865ff' : '#6f58dc'}
+                emissive={index % 2 ? '#5b1fa8' : '#35218c'}
+                emissiveIntensity={1.12}
+                metalness={0.32}
+                roughness={0.34}
+                toneMapped={false}
+              />
+            </mesh>
+          ))}
         </group>
       ))}
     </>
@@ -1469,13 +1677,13 @@ function EchoPickups({ model }: { model: GameModel }) {
           {pickup.kind === 'thread_shield' ? (
             <>
               <mesh rotation={[0, 0, Math.PI / 4]}>
-                <icosahedronGeometry args={[0.4, 1]} />
-                <meshStandardMaterial color="#c9faff" emissive="#644dff" emissiveIntensity={2.2} metalness={0.3} roughness={0.22} toneMapped={false} />
+                <dodecahedronGeometry args={[0.42, 0]} />
+                <meshStandardMaterial color="#ffc45b" emissive="#d47722" emissiveIntensity={1.8} metalness={0.34} roughness={0.24} toneMapped={false} />
               </mesh>
-              {[0, Math.PI / 2].map((rotation) => (
-                <mesh key={rotation} rotation={[Math.PI / 2, rotation, 0]}>
-                  <torusGeometry args={[0.56, 0.05, 7, 22]} />
-                  <meshBasicMaterial color="#89f4ff" transparent opacity={0.9} toneMapped={false} />
+              {[-0.58, 0.58].map((x) => (
+                <mesh key={x} position={[x, 0, 0]} rotation={[0, 0, Math.PI / 4]}>
+                  <octahedronGeometry args={[0.12, 0]} />
+                  <meshBasicMaterial color="#fff0a1" toneMapped={false} />
                 </mesh>
               ))}
             </>
@@ -1485,9 +1693,9 @@ function EchoPickups({ model }: { model: GameModel }) {
                 <octahedronGeometry args={[0.34, 0]} />
                 <meshStandardMaterial color="#9af8ff" emissive="#20cfff" emissiveIntensity={2.4} metalness={0.4} roughness={0.18} toneMapped={false} />
               </mesh>
-              <mesh rotation={[Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[0.5, 0.035, 8, 24]} />
-                <meshBasicMaterial color="#56eaff" transparent opacity={0.8} toneMapped={false} />
+              <mesh position={[0, -0.42, 0]} rotation={[0, 0, Math.PI]}>
+                <coneGeometry args={[0.08, 0.34, 4]} />
+                <meshBasicMaterial color="#55eaff" transparent opacity={0.74} toneMapped={false} />
               </mesh>
             </>
           )}
@@ -1500,11 +1708,9 @@ function EchoPickups({ model }: { model: GameModel }) {
 function PlayerGuide({ model }: { model: GameModel }) {
   const guide = useRef<THREE.Group>(null)
   const shadow = useRef<THREE.Mesh>(null)
-  useFrame((state, dt) => {
+  useFrame((_, dt) => {
     if (!guide.current || !shadow.current) return
     guide.current.position.x = THREE.MathUtils.damp(guide.current.position.x, model.playerX, 18, dt)
-    const pulse = 1 + Math.sin(state.clock.elapsedTime * 7) * 0.06
-    guide.current.scale.set(pulse, pulse, pulse)
     const heightFade = THREE.MathUtils.clamp(model.jumpY / 2, 0, 1)
     shadow.current.scale.setScalar(1 + heightFade * 0.34)
     ;(shadow.current.material as THREE.MeshBasicMaterial).opacity = 0.46 - heightFade * 0.32
@@ -1515,11 +1721,10 @@ function PlayerGuide({ model }: { model: GameModel }) {
         <circleGeometry args={[0.68, 28]} />
         <meshBasicMaterial color="#03040e" transparent opacity={0.46} depthWrite={false} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.56, 0.82, 32]} />
-        <meshBasicMaterial color="#55eaff" transparent opacity={0.36} side={THREE.DoubleSide} toneMapped={false} />
+      <mesh position={[0, 0.008, 0.42]} rotation={[-Math.PI / 2, 0, Math.PI]}>
+        <coneGeometry args={[0.09, 0.24, 3]} />
+        <meshBasicMaterial color="#63eaff" transparent opacity={0.36} depthWrite={false} toneMapped={false} />
       </mesh>
-      <pointLight position={[0, 1.2, 0.4]} color="#74efff" intensity={2.3} distance={3.8} />
     </group>
   )
 }
@@ -1607,34 +1812,22 @@ function ImpactEffects({ model }: { model: GameModel }) {
   )
 }
 
-function MemoryStage({ model }: { model: GameModel }) {
-  const orbit = useRef<THREE.Group>(null)
-  useFrame((state) => {
-    if (!orbit.current) return
-    orbit.current.rotation.y = state.clock.elapsedTime * 0.18
-  })
+function MemoryStage() {
   return (
     <group position={[0, 0.03, PLAYER_Z]}>
       <mesh position={[0, 0.08, 0]} receiveShadow>
         <cylinderGeometry args={[1.34, 1.58, 0.18, 10]} />
         <meshStandardMaterial color="#141936" emissive="#152b48" emissiveIntensity={0.55} metalness={0.5} roughness={0.4} />
       </mesh>
-      <mesh position={[0, 0.2, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.92, 1.28, 32]} />
-        <meshBasicMaterial color="#55eaff" transparent opacity={0.42} toneMapped={false} />
-      </mesh>
-      <group ref={orbit} position={[0, 1.28, 0]}>
-        {model.mutationIds.map((id, index) => {
-          const angle = (index / Math.max(1, model.mutationIds.length)) * Math.PI * 2
-          const definition = getMutationById(id)
-          return (
-            <mesh key={id} position={[Math.cos(angle) * 1.48, 0.25 + Math.sin(angle * 2) * 0.22, Math.sin(angle) * 0.7]} rotation={[index, angle, index * 0.6]}>
-              <octahedronGeometry args={[0.11 + index * 0.012, 0]} />
-              <meshStandardMaterial color={definition.accent} emissive={definition.accent} emissiveIntensity={1.5} toneMapped={false} />
-            </mesh>
-          )
-        })}
-      </group>
+      {Array.from({ length: 6 }, (_, index) => {
+        const angle = (index / 6) * Math.PI * 2
+        return (
+          <mesh key={index} position={[Math.cos(angle) * 1.1, 0.21, Math.sin(angle) * 1.1]} rotation={[0, -angle, 0]}>
+            <boxGeometry args={[0.28, 0.025, 0.055]} />
+            <meshBasicMaterial color={index % 2 ? '#4a3c91' : '#4fd8ef'} transparent opacity={0.54} toneMapped={false} />
+          </mesh>
+        )
+      })}
     </group>
   )
 }
@@ -1644,15 +1837,18 @@ function GameScene({
   publish,
   presentation,
   active,
+  selectedMutationId,
 }: {
   model: GameModel
   publish: () => void
   presentation: ScenePresentation
   active: boolean
+  selectedMutationId?: MutationId | null
 }) {
   const accumulator = useRef(0)
   useFrame((_, dt) => {
     if (active) updateModel(model, dt)
+    if (!active) return
     accumulator.current += dt
     if (accumulator.current > 0.08 || (active && model.mode !== 'running')) {
       accumulator.current = 0
@@ -1675,11 +1871,11 @@ function GameScene({
       {presentation === 'run' && <SpeedLines model={model} />}
       {presentation === 'run' && <EchoPickups model={model} />}
       {presentation === 'run' && <Hazards model={model} />}
-      {presentation !== 'run' && <MemoryStage model={model} />}
+      {presentation !== 'run' && <MemoryStage />}
       <PlayerGuide model={model} />
-      <Runner model={model} presentation={presentation} />
+      <Runner model={model} presentation={presentation} selectedMutationId={selectedMutationId} />
       <ImpactEffects model={model} />
-      <Sparkles count={44} scale={[10, 7, 65]} position={[0, 2.8, -28]} size={1.8} speed={0.25} color="#776cff" opacity={0.45} />
+      {presentation === 'run' && <Sparkles count={18} scale={[9, 5, 58]} position={[0, 2.6, -30]} size={1.25} speed={0.18} color="#6adff5" opacity={0.3} />}
     </>
   )
 }
@@ -1696,6 +1892,35 @@ const HAZARD_LABELS: Record<HazardKind, string> = {
   watching_eye: 'Watching Eye',
   gravity_distortion: 'Gravity Distortion',
   orbiting_shards: 'Orbiting Shards',
+}
+
+function audioCueForEvent(event: GameEvent): AudioCue | null {
+  switch (event.kind) {
+    case 'pickup': return 'echo'
+    case 'combo': return 'combo'
+    case 'near_miss': return 'near_miss'
+    case 'shield_on': return 'shield'
+    case 'shield_break': return 'shield_break'
+    case 'takeoff': return 'jump'
+    case 'landing': return 'land'
+    case 'milestone': return 'combo'
+    case 'collision': return 'collision'
+    case 'death': return 'death'
+    case 'restart': return 'restart'
+    case 'hazard_warning':
+      if (event.hazardKind === 'laser_sweep') return 'laser_warn'
+      if (event.hazardKind === 'yarn_ball' || event.hazardKind === 'cat_pounce') return 'cat_warn'
+      if (event.hazardKind === 'reply_wall') return 'drama_burst'
+      if (event.hazardKind === 'argument_burst' || event.hazardKind === 'thread_split') return 'drama_burst'
+      return 'alien_pulse'
+    case 'hazard_action':
+      if (event.hazardKind === 'cat_pounce' || event.hazardKind === 'yarn_ball') return 'cat_pounce'
+      if (event.hazardKind === 'laser_sweep') return 'laser_sweep'
+      if (event.hazardKind === 'reply_wall') return 'reply_impact'
+      if (event.hazardKind === 'argument_burst' || event.hazardKind === 'thread_split') return 'drama_burst'
+      return 'alien_pulse'
+    default: return null
+  }
 }
 
 function chooseMutationOverride(profile: ThreadRunnerProfileV1, model: GameModel): MutationId | undefined {
@@ -1726,6 +1951,7 @@ function App() {
     const profile = loadProfile()
     const model = createModel(dailyConfig.seed)
     model.mutationIds = profile.mutations.map((entry) => entry.id)
+    model.mutationDepths = Object.fromEntries(profile.mutations.map((entry) => [entry.id, entry.depth]))
     model.mutation = model.mutationIds.length
     return { dailyConfig, profile, model }
   }, [])
@@ -1734,11 +1960,17 @@ function App() {
   const [profile, setProfile] = useState(boot.profile)
   const profileRef = useRef(boot.profile)
   const [appView, setAppView] = useState<AppView>('today')
-  const [revealedMutation, setRevealedMutation] = useState<MutationMemory | null>(null)
+  const [revealedMutation, setRevealedMutation] = useState<MutationChange | null>(null)
+  const [selectedMutationId, setSelectedMutationId] = useState<MutationId | null>(() => boot.profile.mutations[0]?.id ?? null)
   const [communityResults, setCommunityResults] = useState<CommunityResults | null>(null)
   const [platformUser, setPlatformUser] = useState<PlatformUser | null>(null)
+  const [communityStatus, setCommunityStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [sceneReady, setSceneReady] = useState(false)
+  const [muted, setMuted] = useState(() => threadRunnerAudio.getPreferences().muted)
   const communityReturnView = useRef<AppView>('today')
+  const memoryReturnView = useRef<'today' | 'reveal'>('today')
   const finalizedDeathEvent = useRef(0)
+  const consumedAudioEvent = useRef(0)
   const [hud, setHud] = useState({
     echo: 0,
     echoGain: 1,
@@ -1767,11 +1999,36 @@ function App() {
       if (!active) return
       setPlatformUser(user)
       setCommunityResults(results)
+      setCommunityStatus('ready')
     }).catch(() => {
-      if (active) setCommunityResults(null)
+      if (active) {
+        setCommunityResults(null)
+        setCommunityStatus('unavailable')
+      }
     })
     return () => { active = false }
   }, [dailyConfig.date])
+
+  useEffect(() => {
+    threadRunnerAudio.startMusic()
+    const removeGestureUnlock = threadRunnerAudio.installGestureUnlock(window)
+    const preferences = threadRunnerAudio.getPreferences()
+    const storedProfile = profileRef.current
+    if (
+      storedProfile.audio.muted !== preferences.muted
+      || storedProfile.audio.musicVolume !== preferences.musicVolume
+      || storedProfile.audio.sfxVolume !== preferences.sfxVolume
+    ) {
+      const synchronizedProfile = { ...storedProfile, audio: { ...preferences }, updatedAt: new Date().toISOString() }
+      profileRef.current = synchronizedProfile
+      setProfile(synchronizedProfile)
+      saveProfile(synchronizedProfile)
+    }
+    return () => {
+      removeGestureUnlock()
+      threadRunnerAudio.stopMusic()
+    }
+  }, [])
   const touchStart = useRef<[number, number] | null>(null)
   const publish = useCallback(() => {
     setHud({
@@ -1793,6 +2050,24 @@ function App() {
       deathCause: model.deathCause,
     })
   }, [model])
+
+  const playInputCue = useCallback((cue: AudioCue) => {
+    if (threadRunnerAudio.play(cue)) return
+    void threadRunnerAudio.unlock().then((ready) => {
+      if (ready) threadRunnerAudio.play(cue)
+    })
+  }, [])
+
+  const playButtonCue = useCallback(() => playInputCue('button'), [playInputCue])
+
+  useEffect(() => {
+    for (const event of model.events) {
+      if (event.id <= consumedAudioEvent.current) continue
+      consumedAudioEvent.current = event.id
+      const cue = audioCueForEvent(event)
+      if (cue) threadRunnerAudio.play(cue, event.value ? Math.min(1.25, 0.8 + event.value * 0.1) : 1)
+    }
+  }, [hud, model])
 
   useEffect(() => {
     if (hud.mode !== 'dead' || !model.deathCause) return
@@ -1822,26 +2097,33 @@ function App() {
     profileRef.current = result.profile
     setProfile(result.profile)
     saveProfile(result.profile)
-    setRevealedMutation(result.mutationUnlocked)
+    setRevealedMutation(result.mutationChanged)
     model.mutationIds = result.profile.mutations.map((entry) => entry.id)
+    model.mutationDepths = Object.fromEntries(result.profile.mutations.map((entry) => [entry.id, entry.depth]))
     model.mutation = model.mutationIds.length
     model.mutationPulse = 1
+    if (result.mutationChanged) {
+      setSelectedMutationId(result.mutationChanged.id)
+      threadRunnerAudio.play('mutation', result.mutationChanged.kind === 'unlocked' ? 1.2 : 1)
+    }
     setAppView('reveal')
   }, [dailyConfig, hud.mode, model])
 
   const moveLane = useCallback((dir: number) => {
-    if (model.mode !== 'running') return
+    if (appView !== 'playing' || model.mode !== 'running') return
     const nextLane = THREE.MathUtils.clamp(model.lane + dir, 0, 2)
     if (nextLane === model.lane) return
     model.lane = nextLane
     model.targetX = LANES[model.lane]
     model.switchPulse = 1
     model.switchDirection = Math.sign(dir)
-  }, [model])
+    playInputCue('lane')
+  }, [appView, model, playInputCue])
 
   const jump = useCallback(() => {
-    if (model.mode === 'running') model.jumpBuffer = 0.12
-  }, [model])
+    if (appView !== 'playing' || model.mode !== 'running') return
+    model.jumpBuffer = 0.12
+  }, [appView, model])
 
   const doRestart = useCallback(() => {
     beginRestart(model)
@@ -1851,6 +2133,7 @@ function App() {
   }, [model, publish])
 
   const startRun = useCallback(() => {
+    playButtonCue()
     if (model.mode === 'dead') beginRestart(model)
     else if (model.distance > 0 || model.mode === 'restarting') restart(model)
     if (!profileRef.current.seenOnboarding) {
@@ -1862,11 +2145,42 @@ function App() {
     setRevealedMutation(null)
     setAppView('playing')
     publish()
-  }, [model, publish])
+  }, [model, playButtonCue, publish])
 
   const openCommunity = useCallback((returnView: AppView) => {
+    playButtonCue()
     communityReturnView.current = returnView
     setAppView('community')
+  }, [playButtonCue])
+
+  const openMemory = useCallback((returnView: 'today' | 'reveal') => {
+    playButtonCue()
+    memoryReturnView.current = returnView
+    if (!selectedMutationId) setSelectedMutationId(profileRef.current.mutations[0]?.id ?? null)
+    setAppView('memory')
+  }, [playButtonCue, selectedMutationId])
+
+  const returnFromMemory = useCallback(() => {
+    playButtonCue()
+    setAppView(memoryReturnView.current)
+  }, [playButtonCue])
+
+  const toggleAudio = useCallback(() => {
+    const nextMuted = threadRunnerAudio.toggleMuted()
+    setMuted(nextMuted)
+    const preferences = threadRunnerAudio.getPreferences()
+    const synchronizedProfile = { ...profileRef.current, audio: { ...preferences }, updatedAt: new Date().toISOString() }
+    profileRef.current = synchronizedProfile
+    setProfile(synchronizedProfile)
+    saveProfile(synchronizedProfile)
+    if (!nextMuted) {
+      void threadRunnerAudio.unlock().then((ready) => {
+        if (ready) {
+          threadRunnerAudio.startMusic()
+          threadRunnerAudio.play('button')
+        }
+      })
+    }
   }, [])
 
   useEffect(() => {
@@ -1902,6 +2216,10 @@ function App() {
 
   useEffect(() => {
     window.advanceTime = (ms: number) => {
+      if (appView !== 'playing') {
+        publish()
+        return
+      }
       const frames = Math.max(1, Math.round(ms / (1000 / 60)))
       for (let i = 0; i < frames; i += 1) updateModel(model, 1 / 60)
       publish()
@@ -1927,7 +2245,13 @@ function App() {
       milestone: model.milestone,
       deathCause: model.deathCause,
       speed: Number(model.speed.toFixed(1)),
-      effects: { hitStop: Number(model.hitStop.toFixed(3)), flash: Number(model.flash.toFixed(2)), pickupPop: Number(model.pop.toFixed(2)) },
+      effects: {
+        hitStop: Number(model.hitStop.toFixed(3)),
+        flash: Number(model.flash.toFixed(2)),
+        pickupPop: Number(model.pop.toFixed(2)),
+        distortion: Number(model.distortion.toFixed(2)),
+        deathFocus: Number(model.deathFocusTimer.toFixed(2)),
+      },
       visibleHazards: model.hazards.filter((h) => h.z > -45 && h.z < 7).map((h) => ({
         kind: h.kind,
         lane: Number(h.laneFloat.toFixed(2)),
@@ -1939,23 +2263,42 @@ function App() {
       visiblePickups: model.pickups.filter((p) => p.active && p.z > -25 && p.z < 7).map((p) => ({ kind: p.kind, lane: p.lane, z: Number(p.z.toFixed(1)) })),
       recentEvents: model.events.slice(-8),
       dailyConfig,
+      community: {
+        status: communityStatus,
+        acceptedCommands: communityResults?.votes.total ?? null,
+        voices: communityResults?.votes.uniqueVoters ?? null,
+        winners: communityResults ? {
+          curseCats: communityResults.votes.curse.cats,
+          trapDrama: communityResults.votes.trap.drama,
+          mutateAlien: communityResults.votes.mutate.alien,
+        } : null,
+      },
+      audio: { muted, unlocked: threadRunnerAudio.unlocked, musicRequested: threadRunnerAudio.musicRequested },
       revealedMutation,
       profile: {
         bestScore: profile.bestScore,
         totalRuns: profile.totalRuns,
         totalEcho: profile.totalEcho,
         currentStreak: profile.currentStreak,
-        mutations: profile.mutations.map((entry) => entry.id),
+        mutations: profile.mutations.map((entry) => ({ id: entry.id, depth: entry.depth })),
         recentRunCount: profile.runHistory.length,
       },
       controls: 'Left/Right or A/D switch lanes; Space/Up/W jumps; R/Enter restarts after death; F toggles fullscreen.',
     })
-  }, [appView, dailyConfig, model, profile, publish, revealedMutation])
+  }, [appView, communityResults, communityStatus, dailyConfig, model, muted, profile, publish, revealedMutation])
 
   const onTouchEnd = (event: React.TouchEvent) => {
+    if (appView !== 'playing') {
+      touchStart.current = null
+      return
+    }
     const start = touchStart.current
     if (!start) return
     const end = event.changedTouches[0]
+    if (!end) {
+      touchStart.current = null
+      return
+    }
     const dx = end.clientX - start[0]
     const dy = end.clientY - start[1]
     if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 30) moveLane(dx > 0 ? 1 : -1)
@@ -1964,31 +2307,53 @@ function App() {
   }
 
   const revealedDefinition = revealedMutation ? getMutationById(revealedMutation.id) : null
+  const selectedMemory = selectedMutationId ? profile.mutations.find((entry) => entry.id === selectedMutationId) ?? null : null
+  const selectedDefinition = selectedMutationId ? getMutationById(selectedMutationId) : null
   const latestRun = profile.runHistory[0]
+  const pixelRatioCap = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1.4 : 1.65
 
   return (
     <main
       className="game-shell"
-      onTouchStart={(event) => { touchStart.current = [event.touches[0].clientX, event.touches[0].clientY] }}
+      data-view={appView}
+      onTouchStart={(event) => {
+        if (appView !== 'playing' || !event.touches[0]) return
+        touchStart.current = [event.touches[0].clientX, event.touches[0].clientY]
+      }}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={() => { touchStart.current = null }}
     >
       <Canvas
         shadows
-        dpr={[1, 1.7]}
+        dpr={[1, pixelRatioCap]}
         camera={{ position: [0, 3.72, 9.45], fov: 56, near: 0.1, far: 150 }}
         gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.12 }}
+        fallback={<div className="webgl-fallback"><strong>THE THREAD COULD NOT OPEN</strong><span>WebGL is required to enter today's run.</span></div>}
+        onCreated={() => setSceneReady(true)}
       >
         <GameScene
           model={model}
           publish={publish}
           presentation={appView === 'memory' ? 'memory' : appView === 'reveal' ? 'reveal' : appView === 'playing' ? 'run' : 'idle'}
           active={appView === 'playing'}
+          selectedMutationId={selectedMutationId}
         />
       </Canvas>
 
       <div className="vignette" />
       <div className={`impact-flash ${model.flash > 0 ? 'is-active' : ''}`} />
       <div className={`restart-flash ${hud.mode === 'restarting' ? 'is-active' : ''}`} />
+      {!sceneReady && <div className="loading-curtain"><span className="loading-mark">TR</span><strong>WEAVING TODAY'S THREAD</strong><i /></div>}
+
+      <button
+        type="button"
+        className={`audio-toggle ${muted ? 'is-muted' : ''}`}
+        aria-label={muted ? 'Unmute ThreadRunner audio' : 'Mute ThreadRunner audio'}
+        aria-pressed={muted}
+        onClick={toggleAudio}
+      >
+        <i /> {muted ? 'SOUND OFF' : 'SOUND ON'}
+      </button>
 
       {appView === 'today' && (
         <section className="today-screen" data-testid="today-screen">
@@ -2020,15 +2385,17 @@ function App() {
 
             <div className="today-actions">
               <button id="start-run" data-testid="start-run" type="button" className="primary-action today-play" onClick={startRun}>ENTER THE THREAD <span>↵</span></button>
-              <button type="button" className="text-action" onClick={() => setAppView('memory')}>AVATAR MEMORY {String(profile.mutations.length).padStart(2, '0')}</button>
+              <button type="button" className="text-action" onClick={() => openMemory('today')}>AVATAR MEMORY {String(profile.mutations.length).padStart(2, '0')}</button>
               <button type="button" className="text-action" onClick={() => openCommunity('today')}>COMMUNITY RESULTS</button>
             </div>
           </div>
 
           <div className="community-hook">
-            <span>SHAPED BY YESTERDAY'S COMMENTS</span>
-            <code>!curse cats</code><code>!trap drama</code><code>!mutate alien</code>
-            <small>{communityResults?.votes.total ?? 10} VALID COMMANDS // {communityResults?.votes.uniqueVoters ?? 7} VOICES</small>
+            <span>YESTERDAY'S COMMENTS SHAPED TODAY'S RUN</span>
+            <div className="community-command-row"><code>!curse cats</code><b>{communityResults?.votes.curse.cats ?? '—'} VOTES</b><em>CATS</em></div>
+            <div className="community-command-row"><code>!trap drama</code><b>{communityResults?.votes.trap.drama ?? '—'} VOTES</b><em>DRAMA</em></div>
+            <div className="community-command-row"><code>!mutate alien</code><b>{communityResults?.votes.mutate.alien ?? '—'} VOTES</b><em>ALIEN</em></div>
+            <small>{communityStatus === 'ready' ? `${communityResults?.votes.uniqueVoters ?? 0} COMMUNITY VOICES // WHITELISTED COMMANDS ONLY` : communityStatus === 'loading' ? 'COUNTING YESTERDAY\'S COMMANDS' : 'LOCAL COMMUNITY DATA UNAVAILABLE'}</small>
           </div>
         </section>
       )}
@@ -2037,23 +2404,25 @@ function App() {
         <section className="community-screen" data-testid="community-screen">
           <header className="memory-header">
             <div className="brand-lockup"><span className="brand-mark">TR</span><div><div className="eyebrow">COMMUNITY INFLUENCE</div><div className="brand">RESULTS</div></div></div>
-            <button type="button" className="text-action" onClick={() => setAppView(communityReturnView.current)}>BACK</button>
+            <button type="button" className="text-action" onClick={() => { playButtonCue(); setAppView(communityReturnView.current) }}>BACK</button>
           </header>
           <div className="community-intro">
-            <div className="eyebrow">YESTERDAY SPOKE // THE TUNNEL LISTENED</div>
-            <h1>Comments become<br />tomorrow's danger.</h1>
-            <p>Only strict, supported commands count. One person, one latest vote per category. The same result always creates the same daily seed.</p>
+            <div className="eyebrow">YESTERDAY SPOKE // TODAY'S TUNNEL LISTENED</div>
+            <h1>Yesterday's comments<br />became today's danger.</h1>
+            <p>Only strict, supported commands count. One person, one latest vote per category. Tomorrow the community shapes a new run.</p>
           </div>
           <div className="vote-ledger">
             <div className="eyebrow">WINNING COMMANDS</div>
-            <div><code>!curse cats</code><span>{communityResults?.votes.curse.cats ?? 3} VOTES</span><strong>CAT HAZARDS</strong></div>
-            <div><code>!trap drama</code><span>{communityResults?.votes.trap.drama ?? 4} VOTES</span><strong>REPLY TRAPS</strong></div>
-            <div><code>!mutate alien</code><span>{communityResults?.votes.mutate.alien ?? 3} VOTES</span><strong>ALIEN SCARS</strong></div>
+            <div><code>!curse cats</code><span>{communityResults ? communityResults.votes.curse.cats : '—'} VOTES</span><strong>CAT HAZARDS</strong></div>
+            <div><code>!trap drama</code><span>{communityResults ? communityResults.votes.trap.drama : '—'} VOTES</span><strong>REPLY TRAPS</strong></div>
+            <div><code>!bless wholesome</code><span>{communityResults ? communityResults.votes.bless.wholesome : '—'} VOTES</span><strong>RARE HALO</strong></div>
+            <div><code>!mutate alien</code><span>{communityResults ? communityResults.votes.mutate.alien : '—'} VOTES</span><strong>ALIEN SCARS</strong></div>
           </div>
           <aside className="tomorrow-preview">
-            <div className="eyebrow">TOMORROW // {communityResults ? formatRunDate(communityResults.tomorrow.date) : 'CALCULATING'}</div>
+            <div className="eyebrow">TODAY'S RESULT // {communityResults ? formatRunDate(communityResults.tomorrow.date) : 'CALCULATING'}</div>
             <h2>Cats<br />Drama<br />Alien</h2>
-            <p>{communityResults?.votes.total ?? 10} accepted commands from {communityResults?.votes.uniqueVoters ?? 7} community voices.</p>
+            <p>{communityStatus === 'ready' ? `${communityResults?.votes.total ?? 0} accepted commands from ${communityResults?.votes.uniqueVoters ?? 0} community voices.` : communityStatus === 'loading' ? 'Counting the latest valid command in each category.' : 'The local runner remains playable; community results will return when the adapter responds.'}</p>
+            <div className="blessing-line">BLESSING <span>WHOLESOME // RARE HALO</span></div>
             <div className="seed-line">DAILY SEED <span>{communityResults?.tomorrow.seed.slice(-8).toUpperCase() ?? 'PENDING'}</span></div>
             <button type="button" className="primary-action" onClick={startRun}>PLAY TODAY</button>
           </aside>
@@ -2066,7 +2435,7 @@ function App() {
         <div className="brand-lockup">
           <span className="brand-mark">TR</span>
           <div>
-            <div className="eyebrow">DAILY RUN // 0710</div>
+            <div className="eyebrow">DAILY RUN // {formatRunDate(dailyConfig.date)}</div>
             <div className="brand">THREADRUNNER</div>
           </div>
         </div>
@@ -2119,6 +2488,14 @@ function App() {
       {hud.mutation > 0 && hud.mode === 'running' && (
         <div className="mutation-tag"><i className="mutation-eye-icon" /> MUTATION {String(hud.mutation).padStart(2, '0')} ACTIVE</div>
       )}
+
+      {hud.mode === 'running' && (
+        <nav className="touch-controls" aria-label="Runner controls" onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
+          <button type="button" aria-label="Move left" onPointerDown={() => moveLane(-1)}><span>←</span><small>LEFT</small></button>
+          <button type="button" className="jump-control" aria-label="Jump" onPointerDown={jump}><span>↑</span><small>JUMP</small></button>
+          <button type="button" aria-label="Move right" onPointerDown={() => moveLane(1)}><span>→</span><small>RIGHT</small></button>
+        </nav>
+      )}
         </>
       )}
 
@@ -2126,14 +2503,6 @@ function App() {
         <section className="death-overlay death-moment">
           <div className="death-kicker">{hud.deathCause ? hud.deathCause.replaceAll('_', ' ').toUpperCase() : 'THREAD BROKEN'}</div>
           <h1>THE RUN<br />REMEMBERS.</h1>
-        </section>
-      )}
-
-      {false && (
-        <section className={`death-overlay aftermath ${hud.mode === 'restarting' ? 'is-restarting' : ''}`}>
-          <div className="death-kicker mutation-kicker"><i className="mutation-eye-icon" /> MUTATION RECORDED</div>
-          <p>Alien residue fused to your runner. Mutation {String(hud.mutation).padStart(2, '0')} is permanent.</p>
-          {hud.mode === 'dead' && <button onClick={doRestart}>RUN IT BACK <span>↵</span></button>}
         </section>
       )}
 
@@ -2145,12 +2514,12 @@ function App() {
             <p>Depth {Math.floor(model.distance)} · {model.echoesCollected} Echoes · {model.nearMisses} near misses</p>
           </div>
           <div className="reveal-copy">
-            <div className="death-kicker mutation-kicker"><i className="mutation-eye-icon" /> {revealedDefinition ? 'NEW MUTATION' : 'MEMORY DEEPENED'}</div>
-            <h2>{revealedDefinition?.name ?? 'No New Scar'}</h2>
-            <p>{revealedDefinition?.description ?? 'This failure is already written into your silhouette. The history still remains.'}</p>
-            <div className="reveal-index">{String(profile.mutations.length).padStart(2, '0')} / {String(MUTATION_CATALOG.length).padStart(2, '0')} MEMORIES VISIBLE</div>
+            <div className="death-kicker mutation-kicker"><i className="mutation-eye-icon" /> {revealedMutation?.kind === 'unlocked' ? 'NEW MUTATION' : 'SCAR DEEPENED'}</div>
+            <h2>{revealedDefinition?.name ?? 'Thread Fracture'}</h2>
+            <p>{revealedDefinition?.description ?? 'The failure remains written into the body.'}{revealedMutation?.kind === 'deepened' ? ` Memory reinforced to depth ${revealedMutation.depth}.` : ' The run changed your silhouette.'}</p>
+            <div className="reveal-index">DEPTH {String(revealedMutation?.depth ?? 1).padStart(2, '0')} // {String(profile.mutations.length).padStart(2, '0')} / {String(MUTATION_CATALOG.length).padStart(2, '0')} MEMORIES VISIBLE</div>
             <div className="reveal-actions">
-              <button type="button" className="secondary-action" onClick={() => setAppView('memory')}>INSPECT AVATAR</button>
+              <button type="button" className="secondary-action" onClick={() => openMemory('reveal')}>INSPECT AVATAR</button>
               <button type="button" className="primary-action" onClick={doRestart}>RUN AGAIN <span>↵</span></button>
             </div>
           </div>
@@ -2165,7 +2534,7 @@ function App() {
               <div><div className="eyebrow">AVATAR // PERMANENT RECORD</div><div className="brand">MEMORY</div></div>
             </div>
             <div className="memory-actions">
-              <button type="button" className="text-action" onClick={() => setAppView('reveal')}>BACK TO RESULT</button>
+              <button type="button" className="text-action" onClick={returnFromMemory}>{memoryReturnView.current === 'today' ? 'BACK TO TODAY' : 'BACK TO RESULT'}</button>
               <button type="button" className="primary-action compact" onClick={doRestart}>RUN AGAIN</button>
             </div>
           </header>
@@ -2187,13 +2556,28 @@ function App() {
               {MUTATION_CATALOG.map((definition) => {
                 const memory = profile.mutations.find((entry) => entry.id === definition.id)
                 return (
-                  <div key={definition.id} className={`mutation-entry ${memory ? 'is-owned' : 'is-locked'}`}>
+                  <button
+                    key={definition.id}
+                    type="button"
+                    disabled={!memory}
+                    aria-pressed={selectedMutationId === definition.id}
+                    className={`mutation-entry ${memory ? 'is-owned' : 'is-locked'} ${selectedMutationId === definition.id ? 'is-selected' : ''}`}
+                    onClick={() => memory && setSelectedMutationId(definition.id)}
+                  >
                     <i style={{ '--mutation-color': definition.accent } as React.CSSProperties} />
-                    <div><strong>{definition.name}</strong><span>{memory ? `${formatRunDate(memory.runDate)} · ${memory.deathCause.replaceAll('-', ' ')}` : definition.rarity}</span></div>
-                  </div>
+                    <div><strong>{definition.name}</strong><span>{memory ? `DEPTH ${memory.depth} · ${formatRunDate(memory.runDate)} · ${memory.lastDeathCause.replaceAll('-', ' ')}` : definition.rarity}</span></div>
+                  </button>
                 )
               })}
             </div>
+            {selectedMemory && selectedDefinition && (
+              <div className="mutation-detail" style={{ '--mutation-color': selectedDefinition.accent } as React.CSSProperties}>
+                <span>FOCUS // {selectedDefinition.bodyRegion.toUpperCase()}</span>
+                <strong>{selectedDefinition.name} // DEPTH {selectedMemory.depth}</strong>
+                <p>{selectedDefinition.description}</p>
+                <small>LAST REINFORCED {formatRunDate(selectedMemory.lastChangedAt.slice(0, 10))} BY {selectedMemory.lastDeathCause.replaceAll('-', ' ').toUpperCase()}</small>
+              </div>
+            )}
           </aside>
 
           <div className="memory-history">
@@ -2203,12 +2587,12 @@ function App() {
                 <div key={run.id}>
                   <span>{formatRunDate(run.date)}</span>
                   <strong>{run.deathCause.replaceAll('-', ' ')}</strong>
-                  <small>{run.score} SCORE · {run.echo} ECHO</small>
+                  <small>{run.score} SCORE · {run.echo} ECHO{run.mutationAffected ? ` · DEPTH ${run.mutationDepth}` : ''}</small>
                 </div>
               ))}
               {profile.runHistory.length === 0 && <p>No deaths recorded yet.</p>}
             </div>
-            {latestRun && <p className="memory-caption">Today: {latestRun.config.curse} + {latestRun.config.trap} + {latestRun.config.mutation}. Shaped by the thread; carried by you.</p>}
+            {latestRun && <p className="memory-caption">Today: {latestRun.config.curse} + {latestRun.config.trap} + {latestRun.config.mutation}. {latestRun.config.blessing} blessing active. Shaped by the thread; carried by you.</p>}
           </div>
         </section>
       )}
