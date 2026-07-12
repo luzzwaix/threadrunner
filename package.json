@@ -7,14 +7,22 @@
     "dev": "vite --host 0.0.0.0",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -b --pretty false",
-    "test": "tsx scripts/run-domain-tests.ts",
+    "test": "tsx scripts/run-domain-tests.ts && tsx scripts/run-server-tests.ts",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "build": "tsc -b && npm run build:client && npm run build:server",
+    "build:client": "vite build",
+    "build:server": "vite build --config vite.server.config.ts",
+    "preview": "vite preview --host 0.0.0.0",
+    "devvit:playtest": "devvit playtest",
+    "devvit:upload": "devvit upload"
   },
   "dependencies": {
+    "@devvit/web": "^0.13.7",
+    "@hono/node-server": "^2.0.8",
     "@react-three/drei": "^10.7.4",
     "@react-three/fiber": "^9.4.0",
+    "devvit": "^0.13.7",
+    "hono": "^4.12.29",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "three": "^0.181.0"
