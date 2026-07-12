@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { runRedisRoundtrip } from '../src/server/core/redisHealth'
+import { parseVoteCommand, stripCodeBlocks, utcDayOf } from '../src/server/core/voteCommands'
+import {
+  evaluateCommentVote,
+  type CommentCreateEvent,
+} from '../src/server/core/voteEligibility'
 import { createMemoryRedis } from '../src/server/testing/memoryRedis'
 
 async function testRedisRoundtrip(): Promise<string> {
@@ -19,9 +24,119 @@ async function testRedisRoundtrip(): Promise<string> {
   return `roundtrip write/read verified, counter persisted (${second.counter})`
 }
 
+function testVoteCommandParser(): string {
+  // The four whitelisted commands, exact form.
+  assert.equal(parseVoteCommand('!curse cats'), 'curse_cats')
+  assert.equal(parseVoteCommand('!trap drama'), 'trap_drama')
+  assert.equal(parseVoteCommand('!bless wholesome'), 'bless_wholesome')
+  assert.equal(parseVoteCommand('!mutate alien'), 'mutate_alien')
+
+  // Case-insensitive, whitespace-tolerant, embedded in prose.
+  assert.equal(parseVoteCommand('please !CURSE   Cats today'), 'curse_cats')
+
+  // Only exact whitelist pairs are commands.
+  assert.equal(parseVoteCommand('!curse drama'), null)
+  assert.equal(parseVoteCommand('!bless cats'), null)
+  assert.equal(parseVoteCommand('!banana split'), null)
+  assert.equal(parseVoteCommand('curse cats'), null, 'missing ! prefix is not a command')
+  assert.equal(parseVoteCommand(''), null)
+
+  // First recognized command wins; later ones are ignored.
+  assert.equal(parseVoteCommand('!trap drama and also !curse cats'), 'trap_drama')
+  // Unknown "!x y" tokens do not block a later valid command.
+  assert.equal(parseVoteCommand('!hello world then !mutate alien'), 'mutate_alien')
+
+  // Code blocks are intentionally ignored.
+  assert.equal(parseVoteCommand('```\n!curse cats\n```'), null)
+  assert.equal(parseVoteCommand('```!trap drama``` but really !bless wholesome'), 'bless_wholesome')
+  assert.equal(parseVoteCommand('```unterminated fence !curse cats'), null)
+  assert.equal(stripCodeBlocks('a ```x``` b'), 'a   b')
+
+  // UTC day derivation.
+  assert.equal(utcDayOf(Date.UTC(2026, 6, 13, 23, 59, 59)), '2026-07-13')
+  assert.equal(utcDayOf(Date.UTC(2026, 6, 14, 0, 0, 0)), '2026-07-14')
+
+  return '16 parser cases (whitelist, first-wins, code blocks, utc day)'
+}
+
+function makeEvent(overrides: {
+  body?: string
+  parentId?: string
+  authorName?: string
+  banned?: boolean
+  spam?: boolean
+  suspended?: boolean
+  deleted?: boolean
+  commentSpam?: boolean
+  postId?: string
+}): CommentCreateEvent {
+  const postId = overrides.postId ?? 't3_daily1'
+  return {
+    comment: {
+      id: 't1_c1',
+      parentId: overrides.parentId ?? postId,
+      postId,
+      body: overrides.body ?? '!curse cats',
+      deleted: overrides.deleted,
+      spam: overrides.commentSpam,
+      createdAt: Date.UTC(2026, 6, 13, 10, 30, 0),
+    },
+    author: {
+      id: 't2_author1',
+      name: overrides.authorName ?? 'regular_user',
+      banned: overrides.banned,
+      spam: overrides.spam,
+      suspended: overrides.suspended,
+    },
+    post: { id: postId },
+  }
+}
+
+function testVoteEligibility(): string {
+  const options = { dailyPostId: 't3_daily1', blockedAuthorNames: ['threadrunner-bot'] }
+
+  // Happy path: top-level valid command on the daily post.
+  const ok = evaluateCommentVote(makeEvent({}), options)
+  assert.ok(ok.eligible)
+  assert.equal(ok.themeKey, 'curse_cats')
+  assert.equal(ok.authorId, 't2_author1')
+  assert.equal(ok.utcDay, '2026-07-13')
+
+  const expectIneligible = (event: CommentCreateEvent, reason: string) => {
+    const result = evaluateCommentVote(event, options)
+    assert.ok(!result.eligible, `expected ineligible (${reason})`)
+    assert.equal(result.reason, reason)
+  }
+
+  // Replies to comments are not votes.
+  expectIneligible(makeEvent({ parentId: 't1_parent' }), 'not-top-level')
+  // Votes on a different post do not count.
+  expectIneligible(makeEvent({ postId: 't3_other' }), 'wrong-post')
+  // The game bot and AutoModerator never vote.
+  expectIneligible(makeEvent({ authorName: 'AutoModerator' }), 'author-is-bot')
+  expectIneligible(makeEvent({ authorName: 'ThreadRunner-Bot' }), 'author-is-bot')
+  // Banned / shadowbanned / suspended accounts never vote.
+  expectIneligible(makeEvent({ banned: true }), 'author-not-in-good-standing')
+  expectIneligible(makeEvent({ spam: true }), 'author-not-in-good-standing')
+  expectIneligible(makeEvent({ suspended: true }), 'author-not-in-good-standing')
+  // Removed/spam comments never vote.
+  expectIneligible(makeEvent({ deleted: true }), 'comment-removed')
+  expectIneligible(makeEvent({ commentSpam: true }), 'comment-removed')
+  // No command, or command only inside a code block.
+  expectIneligible(makeEvent({ body: 'nice run today!' }), 'no-command')
+  expectIneligible(makeEvent({ body: '```\n!curse cats\n```' }), 'no-command')
+  // Missing payload pieces.
+  expectIneligible({ author: makeEvent({}).author }, 'missing-comment')
+  expectIneligible({ comment: makeEvent({}).comment }, 'missing-author')
+
+  return '15 eligibility cases (top-level, bots, standing, code blocks, payload)'
+}
+
 async function main() {
   const results: Array<[string, string]> = []
   results.push(['redis roundtrip', await testRedisRoundtrip()])
+  results.push(['vote command parser', testVoteCommandParser()])
+  results.push(['vote eligibility', testVoteEligibility()])
 
   for (const [name, detail] of results) {
     console.log(`PASS server:${name} — ${detail}`)
