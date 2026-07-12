@@ -300,9 +300,8 @@ button { font: inherit; }
   bottom: clamp(22px, 4vw, 56px);
   width: min(330px, 29vw);
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px 8px;
+  flex-direction: column;
+  gap: 5px;
   padding: 14px 15px 12px;
   border-right: 2px solid var(--alien);
   background: linear-gradient(270deg, rgba(31, 19, 69, .72), transparent);
@@ -310,10 +309,24 @@ button { font: inherit; }
 }
 
 .community-hook > span,
-.community-hook > small { flex: 0 0 100%; color: rgba(201, 205, 231, .57); font-size: 7px; font-weight: 900; letter-spacing: .14em; }
+.community-hook > small { color: rgba(201, 205, 231, .57); font-size: 7px; font-weight: 900; letter-spacing: .14em; }
 .community-hook code,
 .vote-ledger code { color: #d8c4ff; font: 800 9px/1.2 ui-monospace, "SFMono-Regular", Consolas, monospace; }
 .community-hook > small { margin-top: 2px; color: rgba(99, 233, 255, .58); }
+
+.community-command-row {
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) 62px 47px;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  border-bottom: 1px solid rgba(174, 104, 255, .14);
+}
+
+.community-command-row b,
+.community-command-row em { font-size: 7px; font-style: normal; font-weight: 900; letter-spacing: .11em; }
+.community-command-row b { color: rgba(215, 220, 244, .72); }
+.community-command-row em { color: #7cf0ff; text-align: right; }
 
 .community-screen {
   overflow-y: auto;
@@ -762,7 +775,8 @@ button { font: inherit; }
   animation: death-moment-in .3s cubic-bezier(.12,.82,.2,1) both;
 }
 
-.death-moment h1 { animation: death-title-hit .52s cubic-bezier(.12,.82,.2,1) both; }
+.death-moment .death-kicker { animation: cause-lock .34s ease-out both; }
+.death-moment h1 { animation: death-title-hit .52s .16s cubic-bezier(.12,.82,.2,1) both; }
 
 .aftermath {
   background: radial-gradient(circle at 50% 60%, rgba(69, 25, 103, .2), rgba(5, 4, 16, .52) 42%, rgba(5, 4, 16, .82));
@@ -1006,7 +1020,15 @@ button { font: inherit; }
   gap: 9px;
   align-items: center;
   min-height: 46px;
+  width: 100%;
+  padding: 0 8px 0 0;
+  border: 0;
   border-bottom: 1px solid rgba(141, 111, 221, .18);
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background .16s ease, opacity .16s ease, transform .16s ease;
 }
 
 .mutation-entry i {
@@ -1019,7 +1041,23 @@ button { font: inherit; }
 
 .mutation-entry strong { display: block; color: #f1effa; font-size: 10px; letter-spacing: .04em; }
 .mutation-entry span { display: block; margin-top: 2px; color: rgba(180, 188, 218, .54); font-size: 7px; font-weight: 800; letter-spacing: .11em; text-transform: uppercase; }
-.mutation-entry.is-locked { opacity: .3; filter: saturate(.35); }
+.mutation-entry.is-owned:hover,
+.mutation-entry.is-owned:focus-visible { background: rgba(96, 74, 164, .14); outline: none; transform: translateX(-2px); }
+.mutation-entry.is-selected { background: linear-gradient(90deg, color-mix(in srgb, var(--mutation-color) 18%, transparent), transparent); box-shadow: inset 2px 0 var(--mutation-color); }
+.mutation-entry.is-locked { opacity: .3; filter: saturate(.35); cursor: default; }
+
+.mutation-detail {
+  margin-top: 10px;
+  padding: 11px 12px 10px;
+  border-left: 2px solid var(--mutation-color);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--mutation-color) 11%, rgba(10, 12, 34, .88)), rgba(10, 12, 34, .54));
+}
+
+.mutation-detail span,
+.mutation-detail small { display: block; color: rgba(206, 215, 240, .58); font-size: 6px; font-weight: 900; letter-spacing: .13em; }
+.mutation-detail strong { display: block; margin-top: 5px; color: #f7f3ff; font-size: 10px; letter-spacing: .08em; }
+.mutation-detail p { margin: 5px 0 7px; color: rgba(215, 219, 239, .7); font-size: 8px; line-height: 1.4; }
+.mutation-detail small { color: var(--mutation-color); }
 
 .memory-history {
   position: absolute;
@@ -1117,6 +1155,11 @@ button { font: inherit; }
   100% { opacity: 1; transform: scale(1); }
 }
 
+@keyframes cause-lock {
+  from { opacity: 0; transform: translateY(12px); letter-spacing: .38em; }
+  to { opacity: 1; transform: translateY(8px); letter-spacing: .28em; }
+}
+
 @keyframes aftermath-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -1136,8 +1179,8 @@ button { font: inherit; }
   .game-shell { min-height: 0; }
   .hud-top { padding: 18px; }
   .brand-mark { width: 36px; height: 36px; }
-  .modifier-panel { left: 18px; top: 43%; width: 185px; }
-  .modifier-title { font-size: 22px; }
+  .modifier-panel { left: 18px; top: 42%; width: 150px; padding: 12px 0 10px 13px; }
+  .modifier-title { font-size: 18px; }
   .modifier-row span { font-size: 7px; }
   .run-status { right: 18px; }
   .controls-hint { display: none; }
@@ -1167,7 +1210,7 @@ button { font: inherit; }
   .memory-header { top: max(14px, env(safe-area-inset-top)); right: 16px; left: 16px; }
   .memory-header .brand-mark { width: 34px; height: 34px; }
   .memory-actions { gap: 6px; }
-  .memory-actions .text-action { display: none; }
+  .memory-actions .text-action { display: block; max-width: 82px; padding: 8px 4px; font-size: 6.5px; line-height: 1.3; }
   .memory-actions .primary-action { min-width: 96px; padding: 10px 9px; font-size: 8px; }
   .memory-stats { top: 82px; right: 16px; left: 16px; width: auto; transform: none; }
   .memory-stats h1 { margin: 5px 0 9px; font-size: 27px; }
@@ -1179,6 +1222,11 @@ button { font: inherit; }
   .mutation-entry { min-height: 38px; padding-right: 7px; }
   .mutation-entry strong { font-size: 8px; }
   .mutation-entry span { font-size: 6px; }
+  .mutation-detail { margin-top: 6px; padding: 7px 9px; }
+  .mutation-detail p { display: none; }
+  .mutation-detail strong { font-size: 8px; }
+  .mutation-detail span,
+  .mutation-detail small { font-size: 5.5px; }
   .memory-history { right: 16px; bottom: max(14px, env(safe-area-inset-bottom)); left: 16px; width: auto; transform: none; text-align: left; }
   .history-line { justify-content: flex-start; overflow: hidden; }
   .history-line > div { flex: 0 0 50%; }
@@ -1188,8 +1236,8 @@ button { font: inherit; }
   .audio-toggle {
     top: max(15px, env(safe-area-inset-top));
     right: 132px;
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
     justify-content: center;
     padding: 0;
     font-size: 0;
@@ -1259,8 +1307,7 @@ button { font: inherit; }
     bottom: max(14px, env(safe-area-inset-bottom));
     left: 16px;
     width: auto;
-    justify-content: flex-start;
-    gap: 4px 7px;
+    gap: 3px;
     padding: 9px 10px;
     border-right: 1px solid var(--alien);
     border-left: 1px solid rgba(101, 234, 255, .28);
@@ -1268,9 +1315,12 @@ button { font: inherit; }
     text-align: left;
   }
 
+  .community-command-row { grid-template-columns: minmax(92px, 1fr) 58px 42px; min-height: 17px; }
   .community-hook code { font-size: 7.5px; }
+  .community-command-row b,
+  .community-command-row em { font-size: 6.5px; }
   .community-hook > span,
-  .community-hook > small { font-size: 6.4px; }
+  .community-hook > small { font-size: 7px; }
 
   .community-screen { padding: 76px 16px 28px; }
   .community-screen .memory-header { position: fixed; z-index: 2; }

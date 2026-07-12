@@ -2,7 +2,7 @@ import { getDailySeed, type DailyRunConfig } from './dailyRun'
 import {
   MUTATION_CATALOG,
   getMutationById,
-  getUnlockForDeathCause,
+  getMutationIdForDeathCause,
   isMutationId,
   normalizeDeathCause,
   type MutationId,
@@ -26,6 +26,18 @@ export interface MutationMemory {
   runDate: string
   deathCause: string
   runId: string
+  depth: number
+  lastChangedAt: string
+  lastDeathCause: string
+  lastRunId: string
+}
+
+export interface MutationChange {
+  id: MutationId
+  kind: 'unlocked' | 'deepened'
+  previousDepth: number
+  depth: number
+  memory: MutationMemory
 }
 
 export interface RunMemory {
@@ -36,6 +48,8 @@ export interface RunMemory {
   deathCause: string
   config: DailyRunConfig
   mutationUnlocked: MutationId | null
+  mutationAffected: MutationId | null
+  mutationDepth: number
   completedAt: string
 }
 
@@ -73,7 +87,10 @@ export interface CompletedRunInput {
 
 export interface CompletedRunResult {
   profile: ThreadRunnerProfileV1
+  /** Kept for compatibility with the first-unlock reveal flow. */
   mutationUnlocked: MutationMemory | null
+  /** Present for both a first unlock and every unique repeat death. */
+  mutationChanged: MutationChange | null
 }
 
 interface MigrationOptions {
@@ -87,6 +104,11 @@ function clamp01(value: unknown, fallback: number): number {
 
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
+}
+
+function positiveCount(value: unknown, fallback = 1): number {
+  const normalized = count(value)
+  return normalized > 0 ? normalized : fallback
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -137,7 +159,7 @@ export function createDefaultProfile(now: Date = new Date()): ThreadRunnerProfil
     seenOnboarding: false,
     mutations: [],
     runHistory: [],
-    audio: { muted: false, musicVolume: 0.45, sfxVolume: 0.8 },
+    audio: { muted: false, musicVolume: 0.4, sfxVolume: 0.86 },
     createdAt: timestamp,
     updatedAt: timestamp,
   }
@@ -157,12 +179,19 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
       const item = record(candidate)
       if (!isMutationId(item.id) || seenMutations.has(item.id)) continue
       seenMutations.add(item.id)
+      const unlockedAt = isoTime(item.unlockedAt, timestamp)
+      const deathCause = normalizeDeathCause(typeof item.deathCause === 'string' ? item.deathCause : 'legacy-run')
+      const runId = typeof item.runId === 'string' && item.runId.length > 0 ? item.runId : `migrated-${item.id}`
       mutations.push({
         id: item.id,
-        unlockedAt: isoTime(item.unlockedAt, timestamp),
+        unlockedAt,
         runDate: isoDate(item.runDate, today),
-        deathCause: normalizeDeathCause(typeof item.deathCause === 'string' ? item.deathCause : 'legacy-run'),
-        runId: typeof item.runId === 'string' ? item.runId : `migrated-${item.id}`,
+        deathCause,
+        runId,
+        depth: positiveCount(item.depth),
+        lastChangedAt: isoTime(item.lastChangedAt, unlockedAt),
+        lastDeathCause: normalizeDeathCause(typeof item.lastDeathCause === 'string' ? item.lastDeathCause : deathCause),
+        lastRunId: typeof item.lastRunId === 'string' && item.lastRunId.length > 0 ? item.lastRunId : runId,
       })
     }
   }
@@ -175,7 +204,17 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
   for (const definition of MUTATION_CATALOG.slice(0, legacyCount)) {
     if (seenMutations.has(definition.id)) continue
     seenMutations.add(definition.id)
-    mutations.push({ id: definition.id, unlockedAt: timestamp, runDate: today, deathCause: 'legacy-run', runId: `legacy-${definition.id}` })
+    mutations.push({
+      id: definition.id,
+      unlockedAt: timestamp,
+      runDate: today,
+      deathCause: 'legacy-run',
+      runId: `legacy-${definition.id}`,
+      depth: 1,
+      lastChangedAt: timestamp,
+      lastDeathCause: 'legacy-run',
+      lastRunId: `legacy-${definition.id}`,
+    })
   }
 
   const history: RunMemory[] = []
@@ -184,6 +223,8 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
       const run = record(candidate)
       if (typeof run.id !== 'string' || typeof run.date !== 'string' || typeof run.config !== 'object') continue
       const date = isoDate(run.date, today)
+      const mutationUnlocked = isMutationId(run.mutationUnlocked) ? run.mutationUnlocked : null
+      const mutationAffected = isMutationId(run.mutationAffected) ? run.mutationAffected : mutationUnlocked
       history.push({
         id: run.id,
         date,
@@ -191,7 +232,9 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
         echo: count(run.echo),
         deathCause: normalizeDeathCause(typeof run.deathCause === 'string' ? run.deathCause : 'legacy-run'),
         config: dailyConfig(run.config, date),
-        mutationUnlocked: isMutationId(run.mutationUnlocked) ? run.mutationUnlocked : null,
+        mutationUnlocked,
+        mutationAffected,
+        mutationDepth: mutationAffected ? positiveCount(run.mutationDepth) : 0,
         completedAt: isoTime(run.completedAt, timestamp),
       })
       if (history.length >= MAX_RUN_HISTORY) break
@@ -258,16 +301,42 @@ export function recordCompletedRun(profileInput: ThreadRunnerProfileV1, run: Com
   const deathCause = normalizeDeathCause(run.deathCause)
   const runId = run.id ?? `${date}-${profile.totalRuns + 1}-${Math.max(0, Math.floor(run.score))}`
   if (run.id && profile.runHistory.some((memory) => memory.id === run.id)) {
-    return { profile, mutationUnlocked: null }
+    return { profile, mutationUnlocked: null, mutationChanged: null }
   }
-  const ownedMutationIds = profile.mutations.map((entry) => entry.id)
-  const definition = run.mutationOverride && !ownedMutationIds.includes(run.mutationOverride)
-    ? getMutationById(run.mutationOverride)
-    : getUnlockForDeathCause(deathCause, ownedMutationIds)
-  const mutationUnlocked: MutationMemory | null = definition
-    ? { id: definition.id, unlockedAt: completedAt, runDate: date, deathCause, runId }
-    : null
-  if (mutationUnlocked) profile.mutations.push(mutationUnlocked)
+  const mutationId = run.mutationOverride ?? getMutationIdForDeathCause(deathCause)
+  const definition = getMutationById(mutationId)
+  const existingIndex = profile.mutations.findIndex((entry) => entry.id === definition.id)
+  const existing = existingIndex >= 0 ? profile.mutations[existingIndex] : null
+  const previousDepth = existing?.depth ?? 0
+  const changedMemory: MutationMemory = existing
+    ? {
+        ...existing,
+        depth: previousDepth + 1,
+        lastChangedAt: completedAt,
+        lastDeathCause: deathCause,
+        lastRunId: runId,
+      }
+    : {
+        id: definition.id,
+        unlockedAt: completedAt,
+        runDate: date,
+        deathCause,
+        runId,
+        depth: 1,
+        lastChangedAt: completedAt,
+        lastDeathCause: deathCause,
+        lastRunId: runId,
+      }
+  if (existingIndex >= 0) profile.mutations[existingIndex] = changedMemory
+  else profile.mutations.push(changedMemory)
+  const mutationUnlocked = existing ? null : changedMemory
+  const mutationChanged: MutationChange = {
+    id: changedMemory.id,
+    kind: existing ? 'deepened' : 'unlocked',
+    previousDepth,
+    depth: changedMemory.depth,
+    memory: changedMemory,
+  }
 
   const nextStreak = profile.lastRunDate === null
     ? 1
@@ -282,6 +351,8 @@ export function recordCompletedRun(profileInput: ThreadRunnerProfileV1, run: Com
     deathCause,
     config: run.config,
     mutationUnlocked: mutationUnlocked?.id ?? null,
+    mutationAffected: mutationChanged.id,
+    mutationDepth: mutationChanged.depth,
     completedAt,
   }
   profile.bestScore = Math.max(profile.bestScore, memory.score)
@@ -291,5 +362,5 @@ export function recordCompletedRun(profileInput: ThreadRunnerProfileV1, run: Com
   profile.lastRunDate = date
   profile.runHistory = [memory, ...profile.runHistory.filter((item) => item.id !== runId)].slice(0, MAX_RUN_HISTORY)
   profile.updatedAt = completedAt
-  return { profile, mutationUnlocked }
+  return { profile, mutationUnlocked, mutationChanged }
 }

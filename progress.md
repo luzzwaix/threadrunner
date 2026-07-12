@@ -98,3 +98,46 @@ This audit is based on the current `completion/showcase-pass` working tree and a
 - Procedural motion is lightweight and responsive, but a future art pass could further refine Cat pounce arcs and extreme-close emblem depth without changing gameplay.
 
 Current branch: `completion/showcase-pass`. Recovery began from checkpoint `16e1ea3`; final recovery commit hashes are recorded in the delivery report after logical commits are created.
+
+## Focused quality audit — 2026-07-12
+
+Fresh rendered inspection was completed before editing on `completion/showcase-pass`. The attached cat image is used only for the high-level mood of a compact, annoyed mascot with a readable triangular silhouette; none of its exact face, eyes, colors, proportions, or character design will be copied.
+
+### Visual thesis
+- Faceted living-thread arcade: hazards communicate through silhouette and material, not decals or repeated rings. The original ThreadRunner cat is an indigo tunnel-creature with ember brows, a compact crouching body, luminous slit eyes, grounded paws, and a segmented tail.
+
+### Content plan
+- Today's Run proves which commands won and how they became Cats / Drama / Alien.
+- Active play keeps one clean hierarchy: runner silhouette, lane-shaped warning, hazard body, compact Echo.
+- Death holds the killer cause first, then resolves into a concrete mutation unlock or deepening.
+- Memory presents one selected mutation as a body-focused trophy record, with history as secondary evidence.
+
+### Interaction thesis
+- Cat motion is staged as crouch -> eye flash -> pounce arc -> landing recoil; Yarn visibly wobbles before its lane change.
+- Death briefly biases toward the killer before the remembrance title settles in.
+- Memory uses a restrained three-quarter sway and selected mutation pulse instead of continuous orbiting clutter.
+
+### Actual quality gaps found
+- Cat Pounce is dominated by a flat `cat-emblem.png` plane and reads as an unrelated orange sticker at gameplay distance.
+- Yarn Ball reads as a smooth pink sphere; winding and tail geometry do not survive the camera distance.
+- Yarn and Cat move with continuous `laneFloat`, but collision rounds them to a lane, creating visible/hitbox disagreement.
+- Global lateral/depth collision tolerances are too broad for Yarn, Orbiting Shards, Gravity, and Cat Pounce.
+- Gravity Distortion affects the player whenever it is near in depth, even when the player occupies the director's safe lane.
+- Reply Wall panels originate inside the safe opening, making the route ambiguous during warning.
+- Cyan/purple ring language is overloaded across Echo, shield, player grounding, alien hazards, and danger telegraphs.
+- Repeat deaths save history but reveal `MEMORY DEEPENED / No New Scar`, breaking the core emotional promise.
+- Memory continuously rotates the avatar while orbiting fragments and the full mutation stack compete with inspection.
+- Today's community block shows aggregate totals but not the command-to-vote-to-modifier relationship at a readable size.
+- Audio mappings reuse impact cues as warnings, jump audio can fire for rejected airborne input, and the mutation signature is quieter than collision.
+
+### Focused implementation order
+1. Replace Cat/Yarn geometry and align moving-hazard collision math with their visible transforms.
+2. Simplify gameplay semantics for danger, Echo, shield, grounding, and mutation detail.
+3. Add compatible mutation depth, meaningful repeat reveal, killer-first death staging, and selected Memory inspection.
+4. Strengthen community proof and audio hierarchy, then run the full desktop/mobile/render/build/persistence loop.
+
+### Focused pass verification — 2026-07-12
+- Rendered desktop and 390×844 mobile checks passed: Today’s Run, active lane switch/jump, Echo feedback, Thread Shield pickup/break, Cat and Alien gallery, collision impact, death reveal, Memory selection, restart, mute persistence, and profile persistence after refresh.
+- Repeat Thread Split deaths now render `SCAR DEEPENED` and advance the same Thread Fracture record from depth 1 to depth 2 without creating a duplicate mutation.
+- Fresh final browser smoke test reported no console errors, page errors, or failed assets; mobile had three visible touch controls and no document overflow.
+- `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` passed. The build remains one 1.185 MB JavaScript chunk (333 KB gzip), which is the remaining bundle-size risk for a later code-splitting pass.

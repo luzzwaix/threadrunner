@@ -17,10 +17,12 @@ export const AUDIO_CUES = [
   "cat_warn",
   "cat_pounce",
   "laser_warn",
+  "laser_sweep",
   "drama_burst",
   "reply_impact",
   "alien_pulse",
   "shield",
+  "shield_break",
   "collision",
   "death",
   "mutation",
@@ -42,6 +44,7 @@ interface AudioBuses {
   master: GainNode;
   music: GainNode;
   sfx: GainNode;
+  limiter: DynamicsCompressorNode;
 }
 
 const STORAGE_KEY = "threadrunner.audio.v1";
@@ -49,8 +52,8 @@ const MAX_SFX_VOICES = 28;
 const MIN_GAIN = 0.0001;
 const DEFAULT_PREFERENCES: AudioPreferences = {
   muted: false,
-  musicVolume: 0.45,
-  sfxVolume: 0.8,
+  musicVolume: 0.4,
+  sfxVolume: 0.86,
 };
 
 function clamp01(value: number): number {
@@ -255,11 +258,18 @@ export class ThreadRunnerAudio {
     const master = context.createGain();
     const music = context.createGain();
     const sfx = context.createGain();
+    const limiter = context.createDynamicsCompressor();
+
+    limiter.threshold.setValueAtTime(-12, context.currentTime);
+    limiter.knee.setValueAtTime(9, context.currentTime);
+    limiter.ratio.setValueAtTime(4, context.currentTime);
+    limiter.attack.setValueAtTime(0.004, context.currentTime);
+    limiter.release.setValueAtTime(0.16, context.currentTime);
 
     music.connect(master);
     sfx.connect(master);
-    master.connect(context.destination);
-    this.buses = { master, music, sfx };
+    master.connect(limiter).connect(context.destination);
+    this.buses = { master, music, sfx, limiter };
   }
 
   private applyPreferences(immediate = false): void {
@@ -267,9 +277,9 @@ export class ThreadRunnerAudio {
 
     const now = this.context.currentTime;
     const values: Array<[AudioParam, number]> = [
-      [this.buses.master.gain, this.preferences.muted ? 0 : 1],
-      [this.buses.music.gain, perceptualGain(this.preferences.musicVolume)],
-      [this.buses.sfx.gain, perceptualGain(this.preferences.sfxVolume)],
+      [this.buses.master.gain, this.preferences.muted ? 0 : 0.92],
+      [this.buses.music.gain, perceptualGain(this.preferences.musicVolume) * 0.78],
+      [this.buses.sfx.gain, Math.min(1.16, perceptualGain(this.preferences.sfxVolume) * 1.16)],
     ];
 
     for (const [parameter, value] of values) {
@@ -297,7 +307,7 @@ export class ThreadRunnerAudio {
 
     const now = context.currentTime;
     const mix = context.createGain();
-    mix.gain.setValueAtTime(0.68, now);
+    mix.gain.setValueAtTime(0.62, now);
     mix.connect(musicBus);
 
     const bass = context.createOscillator();
@@ -457,8 +467,8 @@ export class ThreadRunnerAudio {
   private renderCue(cue: AudioCue, now: number, level: number): void {
     switch (cue) {
       case "lane":
-        this.tone(now, 0.085, 205, 330, 0.055 * level, "triangle");
-        this.noise(now, 0.07, 0.016 * level, "highpass", 1900, 0.8, 1.25);
+        this.tone(now, 0.075, 215, 345, 0.038 * level, "triangle");
+        this.noise(now, 0.06, 0.01 * level, "highpass", 2050, 0.82, 1.24);
         break;
       case "jump":
         this.tone(now, 0.18, 165, 510, 0.065 * level, "triangle");
@@ -469,13 +479,13 @@ export class ThreadRunnerAudio {
         this.noise(now, 0.085, 0.05 * level, "lowpass", 420, 1.2, 0.65);
         break;
       case "echo":
-        this.tone(now, 0.12, 700, 1060, 0.052 * level, "sine");
-        this.tone(now + 0.055, 0.1, 1050, 1450, 0.035 * level, "triangle");
+        this.tone(now, 0.13, 680, 1110, 0.071 * level, "sine");
+        this.tone(now + 0.05, 0.12, 1040, 1580, 0.047 * level, "triangle");
         break;
       case "combo":
-        this.tone(now, 0.105, 523.25, 659.25, 0.04 * level, "triangle");
-        this.tone(now + 0.065, 0.105, 659.25, 880, 0.043 * level, "triangle");
-        this.tone(now + 0.13, 0.14, 880, 1318.5, 0.047 * level, "sine");
+        this.tone(now, 0.105, 523.25, 659.25, 0.049 * level, "triangle");
+        this.tone(now + 0.065, 0.105, 659.25, 880, 0.052 * level, "triangle");
+        this.tone(now + 0.13, 0.15, 880, 1318.5, 0.058 * level, "sine");
         break;
       case "near_miss":
         this.noise(now, 0.19, 0.05 * level, "highpass", 2500, 0.65, 1.75);
@@ -490,8 +500,13 @@ export class ThreadRunnerAudio {
         this.tone(now, 0.2, 225, 82, 0.07 * level, "sawtooth");
         break;
       case "laser_warn":
-        this.tone(now, 0.075, 920, 1130, 0.04 * level, "square");
-        this.tone(now + 0.11, 0.095, 1080, 1370, 0.043 * level, "square");
+        this.tone(now, 0.075, 920, 1130, 0.048 * level, "square");
+        this.tone(now + 0.11, 0.095, 1080, 1370, 0.051 * level, "square");
+        break;
+      case "laser_sweep":
+        this.noise(now, 0.3, 0.038 * level, "highpass", 3150, 1.65, 0.58);
+        this.tone(now, 0.28, 1460, 510, 0.064 * level, "sawtooth");
+        this.tone(now + 0.045, 0.22, 730, 1280, 0.036 * level, "square");
         break;
       case "drama_burst":
         this.noise(now, 0.19, 0.065 * level, "bandpass", 1050, 0.7, 1.25);
@@ -506,13 +521,19 @@ export class ThreadRunnerAudio {
         this.tone(now + 0.035, 0.28, 610, 345, 0.032 * level, "sine");
         break;
       case "shield":
-        this.tone(now, 0.22, 330, 660, 0.052 * level, "sine");
-        this.tone(now + 0.07, 0.24, 660, 990, 0.038 * level, "triangle");
-        this.noise(now, 0.24, 0.018 * level, "highpass", 3300, 0.8, 1.5);
+        this.tone(now, 0.22, 330, 660, 0.066 * level, "sine");
+        this.tone(now + 0.07, 0.24, 660, 990, 0.049 * level, "triangle");
+        this.noise(now, 0.24, 0.023 * level, "highpass", 3300, 0.8, 1.5);
+        break;
+      case "shield_break":
+        this.noise(now, 0.21, 0.082 * level, "highpass", 2400, 1.45, 0.48);
+        this.tone(now, 0.18, 910, 170, 0.074 * level, "triangle");
+        this.tone(now + 0.035, 0.24, 1460, 390, 0.045 * level, "sine");
         break;
       case "collision":
-        this.noise(now, 0.2, 0.1 * level, "lowpass", 980, 1.35, 0.5);
-        this.tone(now, 0.24, 118, 38, 0.11 * level, "sawtooth");
+        this.noise(now, 0.24, 0.135 * level, "lowpass", 1040, 1.35, 0.46);
+        this.tone(now, 0.28, 126, 34, 0.145 * level, "sawtooth");
+        this.tone(now + 0.015, 0.19, 66, 31, 0.07 * level, "sine");
         break;
       case "death":
         this.tone(now, 0.7, 196, 43, 0.085 * level, "triangle");
@@ -520,10 +541,11 @@ export class ThreadRunnerAudio {
         this.noise(now, 0.28, 0.045 * level, "lowpass", 560, 0.9, 0.45);
         break;
       case "mutation":
-        this.tone(now, 0.22, 164.81, 329.63, 0.047 * level, "triangle");
-        this.tone(now + 0.13, 0.24, 246.94, 493.88, 0.044 * level, "sine");
-        this.tone(now + 0.26, 0.38, 369.99, 739.99, 0.05 * level, "sine");
-        this.noise(now + 0.12, 0.42, 0.016 * level, "highpass", 2800, 0.65, 1.35);
+        this.tone(now, 0.72, 82.41, 55, 0.088 * level, "sine");
+        this.tone(now, 0.25, 164.81, 329.63, 0.078 * level, "triangle");
+        this.tone(now + 0.13, 0.3, 246.94, 493.88, 0.08 * level, "sine");
+        this.tone(now + 0.28, 0.48, 369.99, 987.77, 0.094 * level, "sine");
+        this.noise(now + 0.1, 0.58, 0.031 * level, "highpass", 2900, 0.62, 1.48);
         break;
       case "button":
         this.tone(now, 0.065, 390, 525, 0.032 * level, "sine");
