@@ -14,8 +14,11 @@ daily scheduler, game endpoints) for ThreadRunner. Branch: `feature/devvit-votin
    config (activeTheme: curse_cats) keyed to that post and UTC day, so real
    comments always match. Added `activeTheme` to `StoredDailyRunConfig`
    (legacy configs normalize to curse_cats on read).
-3. [ ] Fix scheduler — idempotency by DATE (not by invocation), 0-vote day →
-   previous winner wins, no previous winner → curse_cats default
+3. [x] Fix scheduler — rollover now refuses to run while `current.date >=`
+   today's UTC day (`day-not-finished`), so a duplicate invocation cannot skip
+   a day ahead. 0-vote day: previous winner keeps the crown (tie-break never
+   runs on an all-zero tally); no history at all → curse_cats. The new day's
+   config carries `activeTheme` = yesterday's winner. Tests cover all paths.
 4. [ ] Redis transactions — use official Devvit trigger types instead of the
    hand-rolled `CommentCreateEvent`; atomic vote writes (atomics already done in `f1aca63`)
 5. [ ] API endpoints — current daily run, player profile, mutations; then

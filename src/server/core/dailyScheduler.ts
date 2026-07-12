@@ -114,12 +114,20 @@ export async function ensureCurrentDailyRunConfig(
 
 export interface RolloverResult {
   status: 'rolled-over' | 'ignored'
-  reason?: 'no-active-daily-run' | 'already-locked'
+  reason?: 'no-active-daily-run' | 'already-locked' | 'day-not-finished'
   archived?: StoredDailyRunConfig
   current?: StoredDailyRunConfig
 }
 
-/** Closes today's vote and opens the following UTC day. Safe to retry after lock. */
+/**
+ * Closes the finished voting day and opens the following UTC day.
+ *
+ * Idempotent BY DATE, not by invocation: a config is only rolled over once
+ * its UTC day has ended (now is past the voting window). Re-running the job
+ * on the same day is a no-op because the freshly opened config's date equals
+ * the current UTC day — this prevents a duplicate scheduler invocation from
+ * skipping a day ahead.
+ */
 export async function runDailyRollover(
   redis: VoteRedisLike,
   now: Date = new Date(),
@@ -127,15 +135,29 @@ export async function runDailyRollover(
   const current = await getCurrentDailyRunConfig(redis)
   if (!current) return { status: 'ignored', reason: 'no-active-daily-run' }
   if (current.lockedAt) return { status: 'ignored', reason: 'already-locked' }
+  if (current.date >= utcDayOf(now.getTime())) {
+    return { status: 'ignored', reason: 'day-not-finished' }
+  }
 
   const voteTally = await getVoteTallies(redis, current.date)
   const voters = await redis.hGetAll(voteKeys.voters(current.date))
   const recentWinners = await getRecentWinners(redis, current.date)
-  const selection = selectWinningTheme(
-    voteTally,
-    recentWinners,
-    `${current.postId}${current.date}`,
-  )
+
+  // Zero-vote day: no election happened. The previous winner keeps the crown;
+  // with no history at all, fall back to the default theme. The tie-break
+  // path must NOT run here — it would pick a pseudo-random "winner" from an
+  // all-zero tally.
+  const totalVotes = THEME_KEYS.reduce((sum, key) => sum + (voteTally[key] ?? 0), 0)
+  const selection: WinnerSelection =
+    totalVotes === 0
+      ? {
+          winningTheme: THEME_KEYS.includes(recentWinners[0] as ThemeKey)
+            ? (recentWinners[0] as ThemeKey)
+            : DEFAULT_THEME,
+          tieBreakApplied: false,
+          finalists: [],
+        }
+      : selectWinningTheme(voteTally, recentWinners, `${current.postId}${current.date}`)
   const archived: StoredDailyRunConfig = {
     ...current,
     voteTally,
@@ -149,7 +171,8 @@ export async function runDailyRollover(
   const nextDate = addUtcDays(current.date, 1)
   // The backend does not create Reddit posts: until an external post bootstrap
   // supplies a new fullname, the configured daily voting post is carried over.
-  const next = createOpenDailyRunConfig(nextDate, current.postId)
+  // The new day RUNS yesterday's winning theme.
+  const next = createOpenDailyRunConfig(nextDate, current.postId, selection.winningTheme)
   await redis.del(voteKeys.tally(nextDate), voteKeys.voters(nextDate))
   await setCurrentDailyRunConfig(redis, next)
 

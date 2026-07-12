@@ -303,8 +303,32 @@ async function testDailyScheduler(): Promise<string> {
   const archivedRaw = await redis.get(voteKeys.history('2026-07-13'))
   assert.ok(archivedRaw)
   assert.equal((JSON.parse(archivedRaw) as StoredDailyRunConfig).winningTheme, 'curse_cats')
+  // The new day RUNS yesterday's winner.
+  assert.equal(rollover.current?.activeTheme, 'curse_cats')
 
-  return 'max tally, 7-day rotation, deterministic seed, archive and reset verified'
+  // Idempotency BY DATE: a duplicate scheduler invocation on the same UTC day
+  // must not lock the freshly opened day and skip ahead.
+  const duplicate = await runDailyRollover(redis, new Date('2026-07-14T00:05:00.000Z'))
+  assert.deepEqual(duplicate, { status: 'ignored', reason: 'day-not-finished' })
+  const afterDuplicate = await getCurrentDailyRunConfig(redis)
+  assert.equal(afterDuplicate?.date, '2026-07-14')
+  assert.equal(afterDuplicate?.lockedAt, '')
+
+  // Zero-vote day: previous winner keeps the crown, tie-break must not run.
+  const zeroVotes = await runDailyRollover(redis, new Date('2026-07-15T00:00:00.000Z'))
+  assert.equal(zeroVotes.status, 'rolled-over')
+  assert.equal(zeroVotes.archived?.winningTheme, 'curse_cats')
+  assert.equal(zeroVotes.archived?.tieBreakApplied, false)
+
+  // Zero-vote day with NO history at all falls back to the default theme.
+  const emptyRedis = createMemoryRedis()
+  await setCurrentDailyRunConfig(emptyRedis, createOpenDailyRunConfig('2026-07-13', 't3_x'))
+  const coldStart = await runDailyRollover(emptyRedis, new Date('2026-07-14T00:00:00.000Z'))
+  assert.equal(coldStart.status, 'rolled-over')
+  assert.equal(coldStart.archived?.winningTheme, 'curse_cats')
+  assert.equal(coldStart.archived?.tieBreakApplied, false)
+
+  return 'max tally, 7-day rotation, date idempotency, 0-vote fallback, archive and reset verified'
 }
 
 async function main() {
