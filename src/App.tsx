@@ -659,12 +659,13 @@ function CameraRig({ model, presentation }: { model: GameModel; presentation: Sc
     const jitterY = Math.cos(model.shake * 147) * shake
     const causeFocus = THREE.MathUtils.clamp(model.deathFocusTimer / 0.24, 0, 1)
     const narrow = size.width / Math.max(1, size.height) < 0.7
-    const followFactor = narrow ? 0.68 : 0.09
-    const lookFactor = narrow ? 0.46 : 0.12
+    const speedPressure = THREE.MathUtils.clamp((model.speed - 12.8) / 6, 0, 1)
+    const followFactor = narrow ? 0.68 : 0.13
+    const lookFactor = narrow ? 0.46 : 0.14
     const focusX = THREE.MathUtils.lerp(model.playerX * followFactor, model.deathFocusX * (narrow ? 0.72 : 0.24), causeFocus)
     camera.position.x = THREE.MathUtils.damp(camera.position.x, focusX + jitterX, 5, dt)
-    camera.position.y = THREE.MathUtils.damp(camera.position.y, 3.72 + model.jumpY * 0.04 + jitterY, 5, dt)
-    camera.position.z = THREE.MathUtils.damp(camera.position.z, 9.72 - causeFocus * 0.16, 5, dt)
+    camera.position.y = THREE.MathUtils.damp(camera.position.y, 3.72 + speedPressure * 0.08 + model.jumpY * 0.04 + jitterY, 5, dt)
+    camera.position.z = THREE.MathUtils.damp(camera.position.z, 9.72 + speedPressure * 0.2 - causeFocus * 0.16, 5, dt)
     look.set(THREE.MathUtils.lerp(model.playerX * lookFactor, model.deathFocusX * (narrow ? 0.6 : 0.36), causeFocus), 1.15, THREE.MathUtils.lerp(-2.35, PLAYER_Z - 0.7, causeFocus))
     camera.lookAt(look)
   })
@@ -1217,14 +1218,14 @@ function Runner({ model, presentation = 'run', selectedMutationId }: { model: Ga
       )}
 
       {model.shieldTimer > 0 && (
-        <group position={[0, 1.04, 0]} scale={[1.22, 1.48, 0.94]}>
+        <group position={[0, 1.04, 0]} scale={[1.08, 1.34, 0.88]}>
           <mesh>
             <icosahedronGeometry args={[0.98, 1]} />
-            <meshBasicMaterial color="#ffc75d" wireframe transparent opacity={0.58} depthWrite={false} toneMapped={false} />
+            <meshBasicMaterial color="#ffc75d" wireframe transparent opacity={0.4} depthWrite={false} toneMapped={false} />
           </mesh>
           {[[-0.72, 0.42], [0.72, 0.42], [-0.52, -0.62], [0.52, -0.62]].map(([x, y], index) => (
             <mesh key={index} position={[x, y, 0.3]} rotation={[0, 0, Math.PI / 4]}>
-              <octahedronGeometry args={[0.08, 0]} />
+              <octahedronGeometry args={[0.06, 0]} />
               <meshBasicMaterial color="#fff0a8" toneMapped={false} />
             </mesh>
           ))}
@@ -1888,18 +1889,9 @@ function SpeedLines({ model }: { model: GameModel }) {
 }
 
 function ImpactEffects({ model }: { model: GameModel }) {
-  const ring = useRef<THREE.Mesh>(null)
   const echoBurst = useRef<THREE.Group>(null)
   const burst = useRef<THREE.Group>(null)
   useFrame(() => {
-    if (ring.current) {
-      ring.current.visible = model.pop > 0
-      const p = 1 - model.pop / 0.4
-      ring.current.position.set(model.popSide, 1.25, PLAYER_Z - 0.6)
-      ring.current.scale.setScalar(0.55 + p * 2.5)
-      const mat = ring.current.material as THREE.MeshBasicMaterial
-      mat.opacity = THREE.MathUtils.clamp(model.pop / 0.4, 0, 1)
-    }
     if (echoBurst.current) {
       echoBurst.current.visible = model.pop > 0
       const p = THREE.MathUtils.clamp(1 - model.pop / 0.4, 0, 1)
@@ -1923,10 +1915,6 @@ function ImpactEffects({ model }: { model: GameModel }) {
   })
   return (
     <>
-      <mesh ref={ring} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.38, 0.045, 8, 28]} />
-        <meshBasicMaterial color="#c8ffff" transparent toneMapped={false} />
-      </mesh>
       <group ref={echoBurst}>
         {Array.from({ length: 10 }, (_, i) => (
           <mesh key={i} rotation={[i * 0.7, i * 0.45, i]}>

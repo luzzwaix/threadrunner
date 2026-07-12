@@ -40,6 +40,11 @@ export function runDirectorSelfTest(): DirectorSelfTestResult {
     if ((first[0]?.encounterDistance ?? 0) < 38) {
       problems.push(`${seed}: plan violates the default safe opening`)
     }
+    const openingKinds = first.slice(0, 5).map((beat) => beat.hazards[0]?.kind)
+    const expectedOpening = ['yarn_ball', 'cat_pounce', 'laser_sweep', 'reply_wall', 'watching_eye']
+    if (openingKinds.join(',') !== expectedOpening.join(',')) {
+      problems.push(`${seed}: authored opening sequence changed (${openingKinds.join(',')})`)
+    }
   }
 
   return {

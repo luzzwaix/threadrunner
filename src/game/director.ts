@@ -287,6 +287,19 @@ const DEFAULT_CONFIG: DirectorConfig = {
   nominalSpeed: 12.8,
 }
 
+/**
+ * The demo-facing opening teaches one vocabulary at a time before the seeded
+ * bag takes over: physical Cat movement, a readable Drama opening, then Alien
+ * timing. Lanes and later ordering remain seed-driven.
+ */
+const AUTHORED_OPENING_KINDS: readonly HazardKind[] = [
+  'yarn_ball',
+  'cat_pounce',
+  'laser_sweep',
+  'reply_wall',
+  'watching_eye',
+]
+
 const UINT32_RANGE = 0x1_0000_0000
 
 /** Stable string/number seed hashing (FNV-1a with a final avalanche). */
@@ -632,7 +645,13 @@ export function nextDirectorBeat(state: DirectorState): DirectorAdvance {
   const hazards: HazardSpawnDescriptor[] = []
 
   if (phase !== 'recovery') {
-    const primaryKind = consumeKind()
+    const previousKind = lastKind
+    let bagKind = consumeKind()
+    if (state.beatIndex >= AUTHORED_OPENING_KINDS.length && bagKind === previousKind) {
+      bagKind = consumeKind()
+    }
+    const primaryKind = AUTHORED_OPENING_KINDS[state.beatIndex] ?? bagKind
+    lastKind = primaryKind
     // Moving lane-to-lane hazards need two adjacent danger lanes; keeping an
     // outer lane clear prevents their interpolation from crossing the safe path.
     if ((primaryKind === 'yarn_ball' || primaryKind === 'cat_pounce') && commonSafeLane === 1) {
