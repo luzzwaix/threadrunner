@@ -172,3 +172,8 @@ Fresh rendered inspection was completed before editing on `completion/showcase-p
 - Production preview at `127.0.0.1:4173` loaded Today, accepted lane switch and jump, rendered the Thread Cat airborne, and reported no console/page/request errors.
 - Final `npm run check` passed lint, typecheck, all five domain-test groups, and production build. Output: 1,192.50 kB JavaScript / 334.20 kB gzip and 31.80 kB CSS / 7.79 kB gzip. The single-chunk size warning remains the primary technical limitation; Devvit backend/deployment remains intentionally outside this frontend branch.
 - Checkpoints pushed on `completion/showcase-pass`: `de3deb0` authored Thread Cat, `409da11` pacing/readability/game feel, and `5251d87` mutation/Memory/death/mobile presentation.
+
+### Focused Thread Cat rebuild — 2026-07-13
+- Rebuilt only the playable hero using connected runtime geometry because Blender/GLB tooling was unavailable. Temporary silhouette A/B captures selected the compact athletic, small-head/long-leg variant A; the hood-heavy variant B was deleted after it repeated the owl/totem proportions.
+- Replaced the mask-like head, oversized core, short column legs, twin red strips, and detached mutation ornaments with a feline muzzle/ears, long articulated legs and feet, curved single thread ribbon, long counterbalancing tail, restrained inset core, and body-zone mutations.
+- Rendered validation covered rear, true side, three-quarter Memory, three clean lane switches, three takeoffs/landings, a 10+ second assisted run to depth 148, mutation unlock/Memory, all-mutation composition, grayscale, 25% thumbnail, no-glow, and 390×844 mobile. A post-death Memory lean leak found during QA was fixed by isolating gameplay lean from showcase posing.
