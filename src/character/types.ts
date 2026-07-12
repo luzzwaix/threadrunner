@@ -2,6 +2,13 @@ import type { MutationId } from '../domain/mutations'
 
 export type ThreadCatPresentation = 'run' | 'reveal' | 'memory' | 'idle'
 export type ThreadCatMode = 'running' | 'dying' | 'dead' | 'restarting'
+export type ThreadCatHazardReaction = 'cat' | 'laser' | 'drama' | 'alien' | 'other'
+
+export interface ThreadCatAwareness {
+  readonly relativeX: number
+  readonly proximity: number
+  readonly kind: ThreadCatHazardReaction
+}
 
 export interface ThreadCatRuntime {
   readonly mode: ThreadCatMode
@@ -34,4 +41,5 @@ export interface ThreadCatProps {
   readonly presentation?: ThreadCatPresentation
   readonly selectedMutationId?: MutationId | null
   readonly playerZ: number
+  readonly awareness?: ThreadCatAwareness | null
 }

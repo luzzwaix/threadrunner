@@ -35,7 +35,7 @@ import {
 } from './domain/profile'
 import { localPlatform } from './platform/localPlatform'
 import type { CommunityResults, PlatformUser } from './platform/types'
-import { ThreadCat, type ThreadCatPresentation } from './character/ThreadCat'
+import { ThreadCat, type ThreadCatAwareness, type ThreadCatPresentation } from './character/ThreadCat'
 
 const LANES = [...LANE_CENTERS]
 const PLAYER_Z = 2.45
@@ -375,8 +375,8 @@ function kill(model: GameModel, cause: HazardKind, focusX: number) {
   model.deathFocusX = focusX
   model.deathFocusTimer = 0.24
   model.hitStop = 0.085
-  model.flash = 0.34
-  model.shake = 0.48
+  model.flash = 0.22
+  model.shake = 0.4
   model.mutationPulse = 1
   model.laneV *= 0.25
   emitGameEvent(model, 'collision', { hazardKind: cause })
@@ -451,7 +451,7 @@ function jumpClearsHazard(hazard: Hazard, jumpY: number) {
 function updateModel(model: GameModel, rawDt: number) {
   const dt = Math.min(rawDt, 0.05)
   if (model.qaFrozen) return
-  model.flash = Math.max(0, model.flash - dt)
+  model.flash = Math.max(0, model.flash - dt * 1.85)
   model.shake = Math.max(0, model.shake - dt)
   model.pop = Math.max(0, model.pop - dt)
   model.jumpBuffer = Math.max(0, model.jumpBuffer - dt)
@@ -501,11 +501,11 @@ function updateModel(model: GameModel, rawDt: number) {
     }
 
     const dx = model.targetX - model.playerX
-    const laneAcceleration = dx * 96 - model.laneV * 18
+    const laneAcceleration = dx * 104 - model.laneV * 21.5
     model.laneV += laneAcceleration * dt
     model.laneV = THREE.MathUtils.clamp(model.laneV, -14, 14)
     model.playerX += model.laneV * dt
-    if (Math.abs(dx) < 0.008 && Math.abs(model.laneV) < 0.03) {
+    if (Math.abs(dx) < 0.035 && Math.abs(model.laneV) < 0.22) {
       model.playerX = model.targetX
       model.laneV = 0
     }
@@ -611,7 +611,7 @@ function updateModel(model: GameModel, rawDt: number) {
       if (model.shieldTimer > 0) {
         model.shieldTimer = 0
         model.shieldPulse = 1
-        model.flash = Math.max(model.flash, 0.18)
+        model.flash = Math.max(model.flash, 0.12)
         model.shake = Math.max(model.shake, 0.12)
         hazard.resolved = true
         emitGameEvent(model, 'shield_break', { hazardKind: hazard.kind })
@@ -1280,9 +1280,11 @@ function OrbitingShardsHazard({ hazard }: { hazard: Hazard }) {
               <meshStandardMaterial
                 color={index % 2 ? '#b865ff' : '#6f58dc'}
                 emissive={index % 2 ? '#5b1fa8' : '#35218c'}
-                emissiveIntensity={1.12}
+                emissiveIntensity={0.86}
                 metalness={0.32}
                 roughness={0.34}
+                transparent
+                opacity={0.76}
                 toneMapped={false}
               />
             </mesh>
@@ -1300,10 +1302,10 @@ function Hazards({ model }: { model: GameModel }) {
       const group = refs.current[index]
       if (!group) return
       group.position.set(0, 0, hazard.z)
-      group.visible = hazard.z > -72 && hazard.z < 10
+      group.visible = hazard.z > -72 && hazard.z < PLAYER_Z + 1.15
       const alienFloat = hazard.theme === 'alien' ? Math.sin(state.clock.elapsedTime * 2.1 + hazard.poolId) * 0.035 : 0
       group.position.y = alienFloat
-      const contactScale = hazard.z > -8 ? 1.08 : 1
+      const contactScale = hazard.z > -8 && hazard.kind !== 'orbiting_shards' ? 1.055 : 1
       group.scale.setScalar(contactScale)
     })
   })
@@ -1335,7 +1337,7 @@ function EchoPickups({ model }: { model: GameModel }) {
       if (!group) return
       const collecting = !pickup.active && pickup.collectTimer > 0
       const collectProgress = collecting ? 1 - pickup.collectTimer / 0.36 : 0
-      group.visible = pickup.active || collecting
+      group.visible = collecting || (pickup.active && pickup.z < PLAYER_Z + 1)
       group.position.set(
         THREE.MathUtils.lerp(LANES[pickup.lane], model.playerX, collectProgress),
         0.98 + Math.sin(state.clock.elapsedTime * 4 + i) * 0.12 + collectProgress * 1.15,
@@ -1443,7 +1445,7 @@ function ImpactEffects({ model }: { model: GameModel }) {
       })
     }
     if (burst.current) {
-      burst.current.visible = model.mode === 'dying'
+      burst.current.visible = model.mode === 'dying' && model.deathTimer > 0.48
       const p = Math.min(1, (0.82 - model.deathTimer) / 0.58)
       burst.current.position.set(model.playerX, 1.15, PLAYER_Z)
       burst.current.children.forEach((child, i) => {
@@ -1467,7 +1469,7 @@ function ImpactEffects({ model }: { model: GameModel }) {
         {Array.from({ length: 14 }, (_, i) => (
           <mesh key={i} rotation={[i, i * 0.4, i * 0.8]}>
             <tetrahedronGeometry args={[0.12 + (i % 3) * 0.04]} />
-            <meshBasicMaterial color={i % 2 ? '#ff3f83' : '#8d5cff'} toneMapped={false} />
+            <meshBasicMaterial color={i % 2 ? '#ff3f83' : '#8d5cff'} transparent opacity={0.58} toneMapped={false} />
           </mesh>
         ))}
       </group>
@@ -1493,6 +1495,32 @@ function MemoryStage() {
       })}
     </group>
   )
+}
+
+function getThreadCatAwareness(model: GameModel): ThreadCatAwareness | null {
+  const nearest = model.hazards
+    .filter((hazard) => !hazard.resolved && hazard.z > -18 && hazard.z < PLAYER_Z + 1)
+    .reduce<Hazard | null>((current, hazard) => {
+      if (!current) return hazard
+      return Math.abs(hazard.z - PLAYER_Z) < Math.abs(current.z - PLAYER_Z) ? hazard : current
+    }, null)
+  if (!nearest) return null
+  const hazardX = nearest.motion.type === 'roll_lane_change' || nearest.motion.type === 'crouch_pounce'
+    ? laneFloatToX(nearest.laneFloat)
+    : LANES[nearest.primaryLane]
+  return {
+    relativeX: THREE.MathUtils.clamp((hazardX - model.playerX) / 2.25, -1, 1),
+    proximity: THREE.MathUtils.clamp((nearest.z + 18) / (PLAYER_Z + 18), 0, 1),
+    kind: nearest.kind === 'laser_sweep'
+      ? 'laser'
+      : nearest.theme === 'cats'
+        ? 'cat'
+        : nearest.theme === 'drama'
+          ? 'drama'
+          : nearest.theme === 'alien'
+            ? 'alien'
+            : 'other',
+  }
 }
 
 function GameScene({
@@ -1536,7 +1564,13 @@ function GameScene({
       {presentation === 'run' && <Hazards model={model} />}
       {presentation !== 'run' && <MemoryStage />}
       <PlayerGuide model={model} />
-      <ThreadCat model={model} presentation={presentation} selectedMutationId={selectedMutationId} playerZ={PLAYER_Z} />
+      <ThreadCat
+        model={model}
+        presentation={presentation}
+        selectedMutationId={selectedMutationId}
+        playerZ={PLAYER_Z}
+        awareness={presentation === 'run' ? getThreadCatAwareness(model) : null}
+      />
       <ImpactEffects model={model} />
       {presentation === 'run' && <Sparkles count={18} scale={[9, 5, 58]} position={[0, 2.6, -30]} size={1.25} speed={0.18} color="#6adff5" opacity={0.3} />}
     </>
@@ -1866,6 +1900,11 @@ function App() {
       if ((event.code === 'Enter' || event.code === 'KeyR') && model.mode === 'dead') doRestart()
       if (event.code === 'KeyB' && import.meta.env.DEV && new URLSearchParams(window.location.search).has('qa')) {
         stageQaHazard(model)
+        publish()
+      }
+      if (event.code === 'KeyS' && import.meta.env.DEV && new URLSearchParams(window.location.search).has('qa')) {
+        model.shieldTimer = 10
+        model.shieldPulse = 1
         publish()
       }
       if (event.code === 'KeyF') {

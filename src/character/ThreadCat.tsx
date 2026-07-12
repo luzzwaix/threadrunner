@@ -29,7 +29,7 @@ function qaRuntime(model: ThreadCatRuntime, pose: ThreadCatQaPose | null | undef
   }
 }
 
-export function ThreadCat({ model, presentation = 'run', selectedMutationId, playerZ }: ThreadCatProps) {
+export function ThreadCat({ model, presentation = 'run', selectedMutationId, playerZ, awareness }: ThreadCatProps) {
   const root = useRef<THREE.Group>(null)
   const noGlow = import.meta.env.DEV && new URLSearchParams(window.location.search).has('threadcatNoGlow')
   const qaMode = import.meta.env.DEV && new URLSearchParams(window.location.search).has('qa')
@@ -56,14 +56,12 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
       vertexColors: true,
       toneMapped: false,
     }), [noGlow])
-  const showAllMutations = presentation !== 'run'
   const rig = useMemo(() => createThreadCatRig(
     bodyMaterial,
     accentMaterial,
     model.mutationIds,
     model.mutationDepths,
-    showAllMutations,
-  ), [accentMaterial, bodyMaterial, model.mutationDepths, model.mutationIds, showAllMutations])
+  ), [accentMaterial, bodyMaterial, model.mutationDepths, model.mutationIds])
   const coreLight = useMemo(() => {
     const light = new THREE.PointLight('#67edf6', 0.28, 1.15, 2)
     light.name = 'ThreadCat_Core_Light'
@@ -109,7 +107,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
   useFrame((state, dt) => {
     if (!root.current) return
     const runtimeModel = qaRuntime(model, qaMode ? (window as ThreadCatQaWindow).__threadCatQaPose : null, state.clock.elapsedTime)
-    const metrics = applyThreadCatPose(rig.bones, runtimeModel, presentation, state.clock.elapsedTime, dt)
+    const metrics = applyThreadCatPose(rig.bones, runtimeModel, presentation, state.clock.elapsedTime, dt, awareness)
     const showcase = presentation !== 'run'
     const baseScale = presentation === 'memory' ? 0.82 : presentation === 'reveal' ? 0.77 : 0.62
     const pickup = THREE.MathUtils.clamp(runtimeModel.pop / 0.4, 0, 1)
@@ -121,7 +119,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
     root.current.position.set(rootX, 0.72 + runtimeModel.jumpY + metrics.bob - metrics.deathProgress * 0.18, playerZ)
     root.current.rotation.z = showcase
       ? 0
-      : runtimeModel.lean + metrics.deathProgress * 0.84 * metrics.collisionSide - runtimeModel.nearMissPulse * 0.11 * (runtimeModel.switchDirection || 1)
+      : runtimeModel.lean * 0.36 + metrics.deathProgress * 0.84 * metrics.collisionSide - runtimeModel.nearMissPulse * 0.08 * (runtimeModel.switchDirection || 1)
     root.current.rotation.x = showcase
       ? 0
       : metrics.deathProgress * 1.02 + (metrics.runWeight ? Math.sin(metrics.phase * 2) * 0.016 : 0) - restartRecovery * 0.1
@@ -153,15 +151,15 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
     <group ref={root} name="ThreadCat_PlayerRoot">
       <primitive object={rig.scene} />
       {model.shieldTimer > 0 && (
-        <group position={[0, 1.04, 0]} scale={[1.08, 1.34, 0.88]}>
-          <mesh>
-            <icosahedronGeometry args={[0.98, 1]} />
-            <meshBasicMaterial color="#ffc75d" wireframe transparent opacity={0.4} depthWrite={false} toneMapped={false} />
+        <group position={[0, 1.02, 0]} scale={[0.96, 1.14, 0.8]}>
+          <mesh renderOrder={3}>
+            <icosahedronGeometry args={[0.84, 1]} />
+            <meshBasicMaterial color="#ffc75d" transparent opacity={0.15} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
           </mesh>
-          {[[-0.72, 0.42], [0.72, 0.42], [-0.52, -0.62], [0.52, -0.62]].map(([x, y], index) => (
+          {[[-0.62, 0.38], [0.62, 0.38], [-0.46, -0.56], [0.46, -0.56]].map(([x, y], index) => (
             <mesh key={index} position={[x, y, 0.3]} rotation={[0, 0, Math.PI / 4]}>
               <octahedronGeometry args={[0.06, 0]} />
-              <meshBasicMaterial color="#fff0a8" toneMapped={false} />
+              <meshBasicMaterial color="#ffe29a" transparent opacity={0.84} toneMapped={false} />
             </mesh>
           ))}
         </group>
@@ -172,6 +170,8 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
 
 export type {
   ThreadCatMode,
+  ThreadCatAwareness,
+  ThreadCatHazardReaction,
   ThreadCatPresentation,
   ThreadCatProps,
   ThreadCatRuntime,

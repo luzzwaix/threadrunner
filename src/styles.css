@@ -64,13 +64,13 @@ button { font: inherit; }
 .impact-flash {
   z-index: 5;
   background:
-    radial-gradient(circle at 50% 62%, rgba(255, 255, 255, .96), rgba(255, 66, 139, .54) 24%, transparent 64%),
-    linear-gradient(rgba(255,255,255,.16), rgba(255,39,105,.11));
+    radial-gradient(circle at 50% 62%, rgba(255, 255, 255, .66), rgba(255, 66, 139, .34) 22%, transparent 58%),
+    linear-gradient(rgba(255,255,255,.09), rgba(255,39,105,.07));
   opacity: 0;
   mix-blend-mode: screen;
 }
 
-.impact-flash.is-active { animation: impact-hit .34s cubic-bezier(.12,.7,.2,1) both; }
+.impact-flash.is-active { animation: impact-hit .22s cubic-bezier(.12,.7,.2,1) both; }
 
 .restart-flash {
   z-index: 7;

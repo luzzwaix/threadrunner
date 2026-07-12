@@ -301,13 +301,13 @@ function visualTier(depths: Readonly<Partial<Record<MutationId, number>>>, id: M
 function buildAccentGeometry(
   mutationIds: readonly MutationId[],
   mutationDepths: Readonly<Partial<Record<MutationId, number>>>,
-  showAllMutations: boolean,
 ) {
   const builder = new SkinnedGeometryBuilder()
   const unlocked = new Set(mutationIds)
-  const latest = mutationIds.at(-1)
-  const visible = (id: MutationId) => unlocked.has(id) && (showAllMutations || latest === id || id === 'alien-eyes')
+  const visible = (id: MutationId) => unlocked.has(id)
   const alienEyes = unlocked.has('alien-eyes')
+  const alienTier = alienEyes ? visualTier(mutationDepths, 'alien-eyes') : 0
+  const echoTier = unlocked.has('echo-core') ? visualTier(mutationDepths, 'echo-core') : 0
 
   for (const side of [-1, 1] as const) {
     const eye = new THREE.OctahedronGeometry(1, 1)
@@ -316,10 +316,28 @@ function buildAccentGeometry(
       influence: rigid('head'),
       matrix: matrixAt(
         new THREE.Vector3(side * 0.205, 2.02, -0.57),
-        new THREE.Vector3(0.14 + (alienEyes ? visualTier(mutationDepths, 'alien-eyes') * 0.006 : 0), 0.048, 0.026),
+        new THREE.Vector3(0.14 + alienTier * 0.01, 0.048 + alienTier * 0.003, 0.026),
         new THREE.Euler(0, 0, side * 0.14),
       ),
     })
+    if (alienEyes) {
+      addBox(
+        builder,
+        new THREE.Vector3(side * 0.205, 2.13 + alienTier * 0.002, -0.555),
+        new THREE.Vector3(0.18 + alienTier * 0.012, 0.022 + alienTier * 0.002, 0.022),
+        new THREE.Euler(0, 0, side * 0.2),
+        ACCENT.violet,
+        'head',
+      )
+      addBox(
+        builder,
+        new THREE.Vector3(side * 0.33, 2.4, 0.015),
+        new THREE.Vector3(0.045 + alienTier * 0.006, 0.11 + alienTier * 0.008, 0.026),
+        new THREE.Euler(0.05, 0, side * -0.16),
+        ACCENT.violet,
+        side < 0 ? 'earL' : 'earR',
+      )
+    }
   }
   const nose = new THREE.TetrahedronGeometry(1, 0)
   builder.add(nose, {
@@ -332,7 +350,11 @@ function buildAccentGeometry(
   builder.add(core, {
     color: unlocked.has('echo-core') ? ACCENT.cyanBright : ACCENT.cyan,
     influence: rigid('chest'),
-    matrix: matrixAt(new THREE.Vector3(0, 1.24, 0.43), new THREE.Vector3(0.145, 0.16, 0.075), new THREE.Euler(0, 0, Math.PI / 4)),
+    matrix: matrixAt(
+      new THREE.Vector3(0, 1.24, 0.43),
+      new THREE.Vector3(0.145 + echoTier * 0.008, 0.16 + echoTier * 0.01, 0.075 + echoTier * 0.003),
+      new THREE.Euler(0, 0, Math.PI / 4),
+    ),
   })
   for (let index = 0; index < 4; index += 1) {
     const angle = index * Math.PI * 0.5 + Math.PI * 0.25
@@ -356,13 +378,13 @@ function buildAccentGeometry(
 
   if (visible('cat-scratch')) {
     const tier = visualTier(mutationDepths, 'cat-scratch')
-    const count = Math.min(4, 2 + tier)
+    const count = 2 + tier
     for (let index = 0; index < count; index += 1) {
       addBox(
         builder,
-        new THREE.Vector3(0.33 + index * 0.035, 1.38 - index * 0.11, 0.405),
-        new THREE.Vector3(0.035, 0.28 + tier * 0.018, 0.026),
-        new THREE.Euler(0.12, 0.18, -0.42),
+        new THREE.Vector3(0.27 + (index % 3) * 0.055, 1.44 - index * 0.075, 0.405 + (index % 2) * 0.008),
+        new THREE.Vector3(0.026 + tier * 0.004, 0.22 + tier * 0.025 + index * 0.008, 0.024),
+        new THREE.Euler(0.12, 0.18, -0.52 + (index % 2) * 0.13),
         ACCENT.amber,
         'chest',
       )
@@ -371,13 +393,13 @@ function buildAccentGeometry(
 
   if (visible('reply-burn')) {
     const tier = visualTier(mutationDepths, 'reply-burn')
-    const count = Math.min(4, 1 + tier)
+    const count = 1 + tier
     for (let index = 0; index < count; index += 1) {
       addBox(
         builder,
-        new THREE.Vector3(-0.36 + index * 0.07, 1.42 - index * 0.13, 0.39),
-        new THREE.Vector3(0.25 + index * 0.025, 0.036, 0.028),
-        new THREE.Euler(0.08, -0.16, index % 2 ? -0.42 : 0.48),
+        new THREE.Vector3(-0.4 + (index % 3) * 0.075, 1.46 - index * 0.095, 0.385 + (index % 2) * 0.01),
+        new THREE.Vector3(0.2 + tier * 0.018 + index * 0.018, 0.028 + tier * 0.003, 0.026),
+        new THREE.Euler(0.08, -0.16, index % 2 ? -0.5 : 0.46),
         ACCENT.red,
         'chest',
       )
@@ -392,28 +414,33 @@ function buildAccentGeometry(
       [new THREE.Vector3(0.14, 0.94, 0.35), -0.38],
       [new THREE.Vector3(0.29, 1.18, 0.37), 1.02],
       [new THREE.Vector3(0.05, 1.08, 0.36), -1.04],
+      [new THREE.Vector3(0.24, 0.87, 0.33), 0.54],
     ] as const
     segments.slice(0, Math.min(segments.length, 1 + tier)).forEach(([position, angle], index) => {
       addBox(builder, position, new THREE.Vector3(0.22 - index * 0.014, 0.03, 0.025), new THREE.Euler(0, 0, angle), ACCENT.red, index > 1 ? 'spine' : 'chest')
     })
   }
 
-  if (visible('echo-core') && visualTier(mutationDepths, 'echo-core') > 1) {
+  if (visible('echo-core')) {
     const tier = visualTier(mutationDepths, 'echo-core')
-    for (let index = 0; index < Math.min(4, tier - 1); index += 1) {
-      const angle = index * Math.PI * 0.5
+    for (let index = 0; index < 2 + tier; index += 1) {
+      const angle = index * (Math.PI * 2 / (2 + tier))
       const shard = new THREE.OctahedronGeometry(1, 0)
       builder.add(shard, {
         color: ACCENT.cyanBright,
         influence: rigid('chest'),
-        matrix: matrixAt(new THREE.Vector3(Math.cos(angle) * 0.28, 1.24 + Math.sin(angle) * 0.3, 0.4), new THREE.Vector3(0.045, 0.085, 0.035), new THREE.Euler(0, 0, angle)),
+        matrix: matrixAt(
+          new THREE.Vector3(Math.cos(angle) * (0.24 + tier * 0.012), 1.24 + Math.sin(angle) * (0.26 + tier * 0.014), 0.4),
+          new THREE.Vector3(0.04 + tier * 0.003, 0.075 + tier * 0.006, 0.032),
+          new THREE.Euler(0, 0, angle),
+        ),
       })
     }
   }
 
   if (visible('wholesome-halo')) {
     const tier = visualTier(mutationDepths, 'wholesome-halo')
-    const halo = new THREE.TorusGeometry(0.42, 0.035, 6, 28, Math.PI * (1.18 + tier * 0.11))
+    const halo = new THREE.TorusGeometry(0.38 + tier * 0.012, 0.024 + tier * 0.0015, 5, 28 + tier * 2, Math.PI * (1.16 + tier * 0.12))
     builder.add(halo, {
       color: ACCENT.gold,
       influence: rigid('head'),
@@ -482,10 +509,9 @@ function createBones() {
 export function createThreadCatGeometry(
   mutationIds: readonly MutationId[] = [],
   mutationDepths: Readonly<Partial<Record<MutationId, number>>> = {},
-  showAllMutations = false,
 ): ThreadCatGeometrySet {
   const body = buildBodyGeometry()
-  const accents = buildAccentGeometry(mutationIds, mutationDepths, showAllMutations)
+  const accents = buildAccentGeometry(mutationIds, mutationDepths)
   return {
     body,
     accents,
@@ -499,12 +525,11 @@ export function createThreadCatRig(
   accentMaterial: THREE.Material,
   mutationIds: readonly MutationId[] = [],
   mutationDepths: Readonly<Partial<Record<MutationId, number>>> = {},
-  showAllMutations = false,
 ): ThreadCatRig {
   const bones = createBones()
   const skeleton = new THREE.Skeleton(THREAD_CAT_BONE_NAMES.map((name) => bones[name]))
   skeleton.calculateInverses()
-  const geometry = createThreadCatGeometry(mutationIds, mutationDepths, showAllMutations)
+  const geometry = createThreadCatGeometry(mutationIds, mutationDepths)
   const bodyMesh = new THREE.SkinnedMesh(geometry.body, bodyMaterial)
   const accentMesh = new THREE.SkinnedMesh(geometry.accents, accentMaterial)
   const scene = new THREE.Group()
