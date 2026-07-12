@@ -772,11 +772,11 @@ button { font: inherit; }
 
 .death-moment {
   pointer-events: none;
-  animation: death-moment-in .3s cubic-bezier(.12,.82,.2,1) both;
+  animation: death-moment-in .26s .1s cubic-bezier(.12,.82,.2,1) both;
 }
 
-.death-moment .death-kicker { animation: cause-lock .34s ease-out both; }
-.death-moment h1 { animation: death-title-hit .52s .16s cubic-bezier(.12,.82,.2,1) both; }
+.death-moment .death-kicker { animation: cause-lock .3s .16s ease-out both; }
+.death-moment h1 { animation: death-title-hit .46s .32s cubic-bezier(.12,.82,.2,1) both; }
 
 .aftermath {
   background: radial-gradient(circle at 50% 60%, rgba(69, 25, 103, .2), rgba(5, 4, 16, .52) 42%, rgba(5, 4, 16, .82));

@@ -660,8 +660,8 @@ function CameraRig({ model, presentation }: { model: GameModel; presentation: Sc
     const causeFocus = THREE.MathUtils.clamp(model.deathFocusTimer / 0.24, 0, 1)
     const narrow = size.width / Math.max(1, size.height) < 0.7
     const speedPressure = THREE.MathUtils.clamp((model.speed - 12.8) / 6, 0, 1)
-    const followFactor = narrow ? 0.68 : 0.13
-    const lookFactor = narrow ? 0.46 : 0.14
+    const followFactor = narrow ? 0.78 : 0.13
+    const lookFactor = narrow ? 0.58 : 0.14
     const focusX = THREE.MathUtils.lerp(model.playerX * followFactor, model.deathFocusX * (narrow ? 0.72 : 0.24), causeFocus)
     camera.position.x = THREE.MathUtils.damp(camera.position.x, focusX + jitterX, 5, dt)
     camera.position.y = THREE.MathUtils.damp(camera.position.y, 3.72 + speedPressure * 0.08 + model.jumpY * 0.04 + jitterY, 5, dt)
@@ -2698,6 +2698,7 @@ function App() {
                 <span>FOCUS // {selectedDefinition.bodyRegion.toUpperCase()}</span>
                 <strong>{selectedDefinition.name} // DEPTH {selectedMemory.depth}</strong>
                 <p>{selectedDefinition.description}</p>
+                <small>UNLOCKED {formatRunDate(selectedMemory.unlockedAt.slice(0, 10))} BY {selectedMemory.deathCause.replaceAll('-', ' ').toUpperCase()}</small>
                 <small>LAST REINFORCED {formatRunDate(selectedMemory.lastChangedAt.slice(0, 10))} BY {selectedMemory.lastDeathCause.replaceAll('-', ' ').toUpperCase()}</small>
               </div>
             )}
