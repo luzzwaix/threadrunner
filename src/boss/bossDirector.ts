@@ -91,12 +91,6 @@ export interface BossFrame {
   blockedLanes: readonly Lane[]
 }
 
-const SUPPORT_HAZARDS: readonly HazardKind[] = [
-  'laser_sweep',
-  'argument_burst',
-  'orbiting_shards',
-]
-
 type RandomCursor = { state: number }
 
 function random(cursor: RandomCursor): number {
@@ -201,101 +195,85 @@ function makeAttack(
 }
 
 /**
- * Produces the complete 17.4 second survival encounter. Attack order is fixed
- * for learnability while lane direction, grabs, and support family are seeded.
+ * Teaching-first boss plan (~16–18s).
+ *
+ * Global rule: CYAN = safe. Soft color = telegraph. Solid = active danger.
+ * Each attack teaches ONE language with long telegraph + recovery.
+ * No support hazards. Safe routes never require outer-to-outer cuts.
  */
 export function createWatchingThreadBossPlan(seed: string | number): BossEncounterPlan {
   const seedText = String(seed)
-  const cursor: RandomCursor = { state: hashSeed(`${seedText}:watching-thread:v1`) }
-  const introSeconds = 2.3
+  const cursor: RandomCursor = { state: hashSeed(`${seedText}:watching-thread:v2`) }
+  const introSeconds = 2.6
 
-  const gazeSafeRoute: Lane[] = random(cursor) < 0.5 ? [0, 1, 2] : [2, 1, 0]
+  const TELEGRAPH = 1.25
+  const WIN = 0.6
+  const BETWEEN = 0.4
+  const RECOVERY = 0.85
+
+  // 1) Gaze Sweep — three slow beats teaching safe-lane reading.
+  const gazeA: Lane = choose(cursor, ALL_LANES)
+  const gazeB = choose(cursor, lanesWithinOne(gazeA))
+  const gazeC = choose(cursor, lanesWithinOne(gazeB))
   const gazeStart = introSeconds
-  const gazeTelegraph = 1.05
-  const gazeActiveStart = gazeStart + gazeTelegraph
-  const gazeWindowSeconds = 0.82
-  const gazeWindows = gazeSafeRoute.map((safeLane, index) => makeWindow(
+  const gazeActiveStart = gazeStart + TELEGRAPH
+  const gazeRoute = [gazeA, gazeB, gazeC]
+  const gazeWindows = gazeRoute.map((safeLane, index) => makeWindow(
     'gaze_sweep',
     index,
-    gazeActiveStart + gazeWindowSeconds * index,
-    gazeWindowSeconds,
+    gazeActiveStart + (WIN + BETWEEN) * index,
+    WIN,
     safeLane,
     threatsForSafeLane(safeLane, 'gaze'),
   ))
-  const gaze = makeAttack(
-    'gaze_sweep',
-    0,
-    gazeStart,
-    gazeTelegraph,
-    gazeWindowSeconds * gazeWindows.length,
-    0.54,
-    gazeWindows,
-  )
+  const gazeActive = WIN * 3 + BETWEEN * 2
+  const gaze = makeAttack('gaze_sweep', 0, gazeStart, TELEGRAPH, gazeActive, RECOVERY, gazeWindows)
 
-  const gazeExitLane = gazeSafeRoute[gazeSafeRoute.length - 1] as Lane
-  const grabSafeLane = choose(cursor, lanesWithinOne(gazeExitLane))
+  // 2) Thread Grab — two clear beats on one low grab language.
+  const grabSafe = choose(cursor, lanesWithinOne(gazeC))
   const grabStart = gaze.endSeconds
-  const grabTelegraph = 1
-  const grabActiveStart = grabStart + grabTelegraph
-  const grabWindowSeconds = 1.2
+  const grabActiveStart = grabStart + TELEGRAPH
   const grabWindows = [0, 1].map((index) => makeWindow(
     'thread_grab',
     index,
-    grabActiveStart + grabWindowSeconds * index,
-    grabWindowSeconds,
-    grabSafeLane,
-    threatsForSafeLane(grabSafeLane, 'thread_arm'),
+    grabActiveStart + (WIN + 0.05 + BETWEEN) * index,
+    WIN + 0.05,
+    grabSafe,
+    threatsForSafeLane(grabSafe, 'thread_arm'),
   ))
-  const grab = makeAttack(
-    'thread_grab',
-    1,
-    grabStart,
-    grabTelegraph,
-    grabWindowSeconds * grabWindows.length,
-    0.7,
-    grabWindows,
-  )
+  const grabActive = (WIN + 0.05) * 2 + BETWEEN
+  const grab = makeAttack('thread_grab', 1, grabStart, TELEGRAPH, grabActive, RECOVERY, grabWindows)
 
-  const collapseFirstLane = choose(cursor, lanesWithinOne(grabSafeLane))
-  const collapseSecondLane: Lane = collapseFirstLane === 1
-    ? choose(cursor, [0, 2])
-    : 1
-  const collapseThirdLane = choose(cursor, lanesWithinOne(collapseSecondLane))
-  const collapseSafeRoute: Lane[] = [collapseFirstLane, collapseSecondLane, collapseThirdLane]
-  const supportHazardKind = choose(cursor, SUPPORT_HAZARDS)
+  // 3) Collapse — floor fractures only, no support hazard, two readable beats.
+  const collapseA = choose(cursor, lanesWithinOne(grabSafe))
+  const collapseB = choose(cursor, lanesWithinOne(collapseA))
   const collapseStart = grab.endSeconds
-  const collapseTelegraph = 1.05
-  const collapseActiveStart = collapseStart + collapseTelegraph
-  const collapseWindowSeconds = 1.18
-  const collapseWindows = collapseSafeRoute.map((safeLane, index) => {
+  const collapseActiveStart = collapseStart + TELEGRAPH
+  const collapseWindows = [collapseA, collapseB].map((safeLane, index) => {
     const blocked = clearLanes([safeLane])
-    const fractureLane = blocked[index % blocked.length] as Lane
-    const supportLane = blocked.find((lane) => lane !== fractureLane) as Lane
     return makeWindow(
       'collapse_pattern',
       index,
-      collapseActiveStart + collapseWindowSeconds * index,
-      collapseWindowSeconds,
+      collapseActiveStart + (WIN + 0.08 + BETWEEN) * index,
+      WIN + 0.08,
       safeLane,
-      [
-        { lane: fractureLane, source: 'road_fracture', jumpClearable: false },
-        { lane: supportLane, source: 'support_hazard', jumpClearable: true },
-      ],
+      blocked.map((lane) => ({ lane, source: 'road_fracture' as const, jumpClearable: false })),
     )
   })
+  const collapseActive = (WIN + 0.08) * 2 + BETWEEN
   const collapse = makeAttack(
     'collapse_pattern',
     2,
     collapseStart,
-    collapseTelegraph,
-    collapseWindowSeconds * collapseWindows.length,
-    0.86,
+    TELEGRAPH,
+    collapseActive,
+    RECOVERY + 0.1,
     collapseWindows,
-    supportHazardKind,
+    null,
   )
 
   const finaleStartSeconds = collapse.endSeconds
-  const finaleSeconds = 1.5
+  const finaleSeconds = 1.7
   return {
     seed: seedText,
     title: 'THE WATCHING THREAD',
@@ -495,6 +473,18 @@ export function validateBossPlan(plan: BossEncounterPlan): string[] {
   if (plan.survivalAtSeconds !== round(plan.finaleStartSeconds + plan.finaleSeconds)) {
     problems.push('survival boundary does not end the finale')
   }
-  if (plan.attacks[2].supportHazardKind === null) problems.push('collapse has no support hazard family')
+  // Teaching cycle intentionally omits support hazards so each attack teaches
+  // one danger language. Support may appear only if explicitly authored later.
+  for (const attack of plan.attacks) {
+    if (attack.telegraphSeconds < 0.9) problems.push(`${attack.id} telegraph is too short for fair reading`)
+    if (attack.recoverySeconds < 0.45) problems.push(`${attack.id} recovery is too short`)
+    if (attack.windows.length > 1 && attack.supportHazardKind) {
+      problems.push(`${attack.id} multi-window support combos are not allowed in the teaching plan`)
+    }
+  }
+  // Ensure total encounter stays in the 15–20s target band.
+  if (plan.survivalAtSeconds < 14 || plan.survivalAtSeconds > 20.5) {
+    problems.push(`encounter duration ${plan.survivalAtSeconds}s outside 15–20s target band`)
+  }
   return problems
 }

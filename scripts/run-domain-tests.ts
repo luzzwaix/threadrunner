@@ -305,7 +305,7 @@ function testBossDirector() {
   assert.equal(result.ok, true, result.problems.join('\n'))
   assert.equal(result.checkedSeeds, 5)
   assert.equal(result.checkedAttacks, 15)
-  assert.equal(result.checkedWindows, 40)
+  assert.equal(result.checkedWindows, 35)
   return `${result.checkedSeeds} seeds / ${result.checkedAttacks} attacks / ${result.checkedWindows} safe windows`
 }
 

@@ -244,6 +244,17 @@ Current branch: `codex/final-completion-pass`. Starting commit: `b0b343bd4ce935f
 - `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run check` passed. All 12 domain groups passed, including victory freeze, successful-run persistence, and authored Thread Cat rig animation checks. Production build remains 1,248.29 kB JavaScript / 353.50 kB gzip with the existing chunk-size warning.
 - Runtime limitation for this integration pass: the local Vite server started on port 5188, but the required in-app browser bridge was unavailable in this environment. Therefore normal-run, input, death/reconstruction, boss-completion freeze, Memory, and desktop/mobile visual QA were not re-executed or claimed for this pass; prior completion-pass browser evidence remains historical only.
 
+### Art direction v2 - 2026-07-13
+- Branch `grok/art-direction-v2` from `72f85d8`. Human playtest verdict: AI-cat face, stiff lane slides, one recolored tunnel, overcrowded boss, unexplained Death Echo, broken community headline.
+- **Cat identity:** smaller feline slit eyes in-skull (no mask), tapered muzzle + nose + cheeks + brow plane, low integrated ears, continuous torso mass, restrained ribbon/core. Scale 0.72 visual.
+- **Motion:** stronger spinal S-curve, contact compression, pass extension, exaggerated lane-change body bend (pelvis lead / spine lateral / outside push / receive). Root lean amplifies pose.
+- **World:** three places — Open Threadway (sparse ribs, long sightlines), Comment Canyon (side card walls), Broken Feed (missing beams, cracks). Landmarks ~48u (~10s). Fewer ambient sparkles.
+- **Boss teaching:** v2 plan ~16.8s, one language per attack, no support hazards, telegraph ≥1.2s, recovery ≥0.85s, reachable safe routes, 35 windows / 5 seeds tested.
+- **Death Echo:** Option B — not rendered during active run; recorder/Memory data retained.
+- **Death UI:** shorter cause window; title 1100–1650ms only; boss/hazards/pickups/sparkles hidden while dying.
+- **UI:** community headline clamped to readable size; vote ledger rows distinct; no overlay of winning commands.
+- `npm run check` green. Bundle ~1,264.7 kB JS / 357.4 kB gzip (slightly under prior final pass).
+
 ### Final character / game-feel pass - 2026-07-13
 - Branch `grok/final-character-gamefeel-pass` started from exact commit `946cf6246b3b8af6303403be381b2e397da91d1b` (`origin/integration/pre-grok-final`). Working tree clean; `npm run check` green before edits.
 - **Thread Cat model:** compact athletic proportions, thicker limbs, larger plantable paws with pads, stronger pelvis/chest connection, thicker neck, readable muzzle/brow/eyes, restrained ribbon, smaller inset Echo Core, integrated mutation housing. 26 bones, hitbox, and mutation IDs preserved. Gameplay scale 0.62 → 0.70 (visual root only).

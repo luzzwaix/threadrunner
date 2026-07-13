@@ -36,10 +36,25 @@ export function runBossDirectorSelfTest(): BossDirectorSelfTestResult {
     if (first.attacks.map((attack) => attack.kind).join(',') !== BOSS_ATTACK_KINDS.join(',')) {
       problems.push(`${seed}: required attack order changed`)
     }
+    let previousSafe: number | null = null
     for (const attack of first.attacks) {
+      // Teaching cycle: one attack language, one primary window family.
+      if (attack.windows.length === 0) problems.push(`${seed}: ${attack.id} has no windows`)
+      if (attack.telegraphSeconds < 0.9) problems.push(`${seed}: ${attack.id} telegraph too short`)
+      if (attack.recoverySeconds < 0.45) problems.push(`${seed}: ${attack.id} recovery too short`)
+      // No support hazard during teaching collapse.
+      if (attack.kind === 'collapse_pattern' && attack.supportHazardKind !== null) {
+        problems.push(`${seed}: teaching collapse must not use support hazards`)
+      }
       for (const window of attack.windows) {
         if (window.safeLanes.length === 0) problems.push(`${seed}: ${window.id} has no safe lane`)
         if (window.blockedLanes.length >= 3) problems.push(`${seed}: ${window.id} blocks every lane`)
+        const safe = window.safeLanes[0]
+        if (safe !== undefined && previousSafe !== null && Math.abs(safe - previousSafe) > 1) {
+          problems.push(`${seed}: ${window.id} demands unreachable outer-to-outer cut`)
+        }
+        // Reachability: at 0.55s active with ~0.35s lane travel, one-step is always OK.
+        if (safe !== undefined) previousSafe = safe
       }
     }
 
