@@ -12,7 +12,7 @@ export const FRACTURE_TIMELINE_MS = {
   completeEnd: 2780,
 } as const
 
-export const THREAD_CAT_CORE_POSITION = [0, 1.24, 0.43] as const
+export const THREAD_CAT_CORE_POSITION = [0, 1.22, 0.4] as const
 
 export type FracturePhase =
   | 'impact'
