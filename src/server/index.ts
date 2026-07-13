@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { runRedisRoundtrip } from './core/redisHealth'
 import { processCommentCreate } from './core/commentTrigger'
 import type { CommentCreateEvent } from './core/voteEligibility'
-import { runDailyRollover } from './core/dailyScheduler'
+import { runDailyRollover, ensureCurrentDailyRunConfig } from './core/dailyScheduler'
 
 const app = new Hono()
 
@@ -17,10 +17,26 @@ app.get('/api/health', (c) =>
 app.post('/internal/menu/redis-check', async (c) => {
   try {
     const result = await runRedisRoundtrip(redis)
-    return c.json({ showToast: `ThreadRunner Redis OK: ${result.summary}` })
+    return c.json({ showToast: { text: `ThreadRunner Redis OK: ${result.summary}`, appearance: 'success' } })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return c.json({ showToast: `ThreadRunner Redis check failed: ${message}` })
+    return c.json({ showToast: { text: `ThreadRunner Redis check failed: ${message}`, appearance: 'error' } })
+  }
+})
+
+// Moderator menu action initializing the voting post.
+app.post('/internal/menu/initialize-voting-post', async (c) => {
+  try {
+    const body = await c.req.json()
+    const postId = body.postId
+    if (!postId) throw new Error('No postId provided')
+    const config = await ensureCurrentDailyRunConfig(redis, postId, new Date())
+    return c.json({ 
+      showToast: { text: `ThreadRunner voting post initialized: ${config.postId}`, appearance: 'success' } 
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return c.json({ showToast: { text: `ThreadRunner init failed: ${message}`, appearance: 'error' } })
   }
 })
 

@@ -29,9 +29,14 @@ export const DEFAULT_THEME: ThemeKey = 'curse_cats'
 
 export interface VoteTransaction {
   multi(): Promise<void>
+  get(key: string): Promise<unknown>
+  set(key: string, value: string): Promise<unknown>
+  del(...keys: string[]): Promise<unknown>
+  hGet(key: string, field: string): Promise<unknown>
+  hGetAll(key: string): Promise<unknown>
   hSet(key: string, values: Record<string, string>): Promise<unknown>
   hIncrBy(key: string, field: string, amount: number): Promise<unknown>
-  exec(): Promise<unknown[]>
+  exec(): Promise<unknown[] | null>
   discard(): Promise<void>
 }
 
@@ -85,9 +90,8 @@ export async function recordVote(
 
     try {
       const replies = await transaction.exec()
-      // Redis EXEC may represent a WATCH abort as an empty response instead
-      // of throwing. Treat that exactly like a conflict and retry.
-      if (replies.length === 0) {
+      // Redis EXEC may represent a WATCH abort as null or empty array, retry in either case.
+      if (replies === null || replies.length === 0) {
         if (attempt === maxAttempts - 1) throw new Error('Vote transaction exhausted retries')
         continue
       }

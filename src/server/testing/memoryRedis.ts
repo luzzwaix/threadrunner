@@ -63,6 +63,43 @@ export function createMemoryRedis(): MemoryRedis {
         async multi() {
           inMulti = true
         },
+        async get(key) {
+          if (!inMulti) throw new Error('MULTI must be called before queueing commands')
+          operations.push(() => store.get(key))
+          return transaction
+        },
+        async set(key, value) {
+          if (!inMulti) throw new Error('MULTI must be called before queueing commands')
+          operations.push(() => {
+            store.set(key, value)
+            bump(key)
+            return 'OK'
+          })
+          return transaction
+        },
+        async del(...keys) {
+          if (!inMulti) throw new Error('MULTI must be called before queueing commands')
+          operations.push(() => {
+            let removed = 0
+            for (const key of keys) {
+              if (store.delete(key)) removed +=1
+              if (hashes.delete(key)) removed +=1
+              bump(key)
+            }
+            return removed
+          })
+          return transaction
+        },
+        async hGet(key, field) {
+          if (!inMulti) throw new Error('MULTI must be called before queueing commands')
+          operations.push(() => hashes.get(key)?.get(field))
+          return transaction
+        },
+        async hGetAll(key) {
+          if (!inMulti) throw new Error('MULTI must be called before queueing commands')
+          operations.push(() => Object.fromEntries(hashes.get(key) ?? []))
+          return transaction
+        },
         async hSet(key, values) {
           if (!inMulti) throw new Error('MULTI must be called before queueing commands')
           operations.push(() => {
@@ -92,7 +129,7 @@ export function createMemoryRedis(): MemoryRedis {
         },
         async exec() {
           for (const [key, version] of watched) {
-            if ((versions.get(key) ?? 0) !== version) throw new Error('WATCH conflict')
+            if ((versions.get(key) ?? 0) !== version) return null
           }
           return operations.map((operation) => operation())
         },

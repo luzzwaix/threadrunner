@@ -1,4 +1,4 @@
-import { ensureCurrentDailyRunConfig } from './dailyScheduler'
+import { getCurrentDailyRunConfig } from './voteStore'
 import { evaluateCommentVote, type CommentCreateEvent } from './voteEligibility'
 import { recordVote, type VoteRedisLike } from './voteStore'
 
@@ -17,10 +17,8 @@ export async function processCommentCreate(
   const commentPostId = event.comment?.postId
   if (!commentPostId) return { status: 'ignored', reason: 'missing-comment' }
 
-  // Bootstrap: before any config exists, the first observed post becomes the
-  // daily voting post with the default theme, so real comments always have a
-  // config to match against.
-  const config = await ensureCurrentDailyRunConfig(redis, commentPostId, now)
+  const config = await getCurrentDailyRunConfig(redis)
+  if (!config) return { status: 'ignored', reason: 'no-config-initialized' }
 
   const evaluation = evaluateCommentVote(event, {
     dailyPostId: config.postId,

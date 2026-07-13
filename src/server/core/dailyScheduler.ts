@@ -131,50 +131,82 @@ export interface RolloverResult {
 export async function runDailyRollover(
   redis: VoteRedisLike,
   now: Date = new Date(),
+  maxAttempts = 5,
 ): Promise<RolloverResult> {
-  const current = await getCurrentDailyRunConfig(redis)
-  if (!current) return { status: 'ignored', reason: 'no-active-daily-run' }
-  if (current.lockedAt) return { status: 'ignored', reason: 'already-locked' }
-  if (current.date >= utcDayOf(now.getTime())) {
-    return { status: 'ignored', reason: 'day-not-finished' }
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const current = await getCurrentDailyRunConfig(redis)
+    if (!current) return { status: 'ignored', reason: 'no-active-daily-run' }
+    if (current.lockedAt) return { status: 'ignored', reason: 'already-locked' }
+    
+    const todayUtc = utcDayOf(now.getTime())
+    if (current.date >= todayUtc) return { status: 'ignored', reason: 'day-not-finished' }
+
+    // Start transaction watching current config
+    const transaction = await redis.watch(voteKeys.currentConfig)
+    
+    // Re-read to confirm it's unchanged
+    const currentAfterWatch = await getCurrentDailyRunConfig(redis)
+    if (!currentAfterWatch || currentAfterWatch.date !== current.date || currentAfterWatch.lockedAt) {
+      await transaction.discard()
+      continue // Retry if something changed
+    }
+
+    // Process all missed days up to today
+    let lastArchived: StoredDailyRunConfig | undefined
+    let nextConfig: StoredDailyRunConfig = currentAfterWatch
+
+    await transaction.multi()
+    
+    while (nextConfig.date < todayUtc) {
+      const voteTally = await getVoteTallies(redis, nextConfig.date)
+      const voters = await redis.hGetAll(voteKeys.voters(nextConfig.date))
+      const recentWinners = await getRecentWinners(redis, nextConfig.date)
+
+      // Zero-vote day: no election happened. The previous winner keeps the crown;
+      // with no history at all, fall back to the default theme.
+      const totalVotes = THEME_KEYS.reduce((sum, key) => sum + (voteTally[key] ?? 0), 0)
+      const selection: WinnerSelection =
+        totalVotes === 0
+          ? {
+              winningTheme: THEME_KEYS.includes(recentWinners[0] as ThemeKey)
+                ? (recentWinners[0] as ThemeKey)
+                : DEFAULT_THEME,
+              tieBreakApplied: false,
+              finalists: [],
+            }
+          : selectWinningTheme(voteTally, recentWinners, `${nextConfig.postId}${nextConfig.date}`)
+      const archived: StoredDailyRunConfig = {
+        ...nextConfig,
+        voteTally,
+        uniqueVoters: Object.keys(voters).length,
+        winningTheme: selection.winningTheme,
+        tieBreakApplied: selection.tieBreakApplied,
+        lockedAt: now.toISOString(),
+      }
+
+      await transaction.set(voteKeys.history(archived.date), JSON.stringify(archived))
+      lastArchived = archived
+      const nextDate = addUtcDays(nextConfig.date, 1)
+      await transaction.del(voteKeys.tally(nextDate), voteKeys.voters(nextDate))
+      nextConfig = createOpenDailyRunConfig(nextDate, nextConfig.postId, selection.winningTheme)
+      await transaction.set(voteKeys.currentConfig, JSON.stringify(nextConfig))
+      
+      // Update for next iteration of the loop (simulate what's in transaction)
+      currentAfterWatch.date = nextDate
+      currentAfterWatch.activeTheme = selection.winningTheme
+    }
+
+    try {
+      const replies = await transaction.exec()
+      if (replies === null) {
+        if (attempt === maxAttempts -1) throw new Error('Daily rollover transaction exhausted retries')
+        continue
+      }
+      return lastArchived ? { status: 'rolled-over', archived: lastArchived, current: nextConfig } : { status: 'ignored', reason: 'day-not-finished' }
+    } catch (error) {
+      if (attempt === maxAttempts - 1) throw error
+    }
   }
 
-  const voteTally = await getVoteTallies(redis, current.date)
-  const voters = await redis.hGetAll(voteKeys.voters(current.date))
-  const recentWinners = await getRecentWinners(redis, current.date)
-
-  // Zero-vote day: no election happened. The previous winner keeps the crown;
-  // with no history at all, fall back to the default theme. The tie-break
-  // path must NOT run here — it would pick a pseudo-random "winner" from an
-  // all-zero tally.
-  const totalVotes = THEME_KEYS.reduce((sum, key) => sum + (voteTally[key] ?? 0), 0)
-  const selection: WinnerSelection =
-    totalVotes === 0
-      ? {
-          winningTheme: THEME_KEYS.includes(recentWinners[0] as ThemeKey)
-            ? (recentWinners[0] as ThemeKey)
-            : DEFAULT_THEME,
-          tieBreakApplied: false,
-          finalists: [],
-        }
-      : selectWinningTheme(voteTally, recentWinners, `${current.postId}${current.date}`)
-  const archived: StoredDailyRunConfig = {
-    ...current,
-    voteTally,
-    uniqueVoters: Object.keys(voters).length,
-    winningTheme: selection.winningTheme,
-    tieBreakApplied: selection.tieBreakApplied,
-    lockedAt: now.toISOString(),
-  }
-
-  await archiveDailyRunConfig(redis, archived)
-  const nextDate = addUtcDays(current.date, 1)
-  // The backend does not create Reddit posts: until an external post bootstrap
-  // supplies a new fullname, the configured daily voting post is carried over.
-  // The new day RUNS yesterday's winning theme.
-  const next = createOpenDailyRunConfig(nextDate, current.postId, selection.winningTheme)
-  await redis.del(voteKeys.tally(nextDate), voteKeys.voters(nextDate))
-  await setCurrentDailyRunConfig(redis, next)
-
-  return { status: 'rolled-over', archived, current: next }
+  throw new Error('Daily rollover transaction exhausted retries')
 }

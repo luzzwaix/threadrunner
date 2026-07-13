@@ -25,6 +25,13 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/redis-check"
+      },
+      {
+        "label": "ThreadRunner: Initialize voting post",
+        "description": "Sets the current post as the daily voting post",
+        "location": "post",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/initialize-voting-post"
       }
     ]
   },
