@@ -195,165 +195,164 @@ function addBox(
 }
 
 const BODY = {
-  // Cool indigo tunnel creature — lifted mid-tones so limbs separate from the road,
-  // with darker recesses for faceted silhouette contrast at gameplay distance.
-  deep: '#161d34',
-  base: '#2c3658',
-  light: '#44527a',
-  muzzle: '#52648a',
-  cheek: '#384766',
-  paw: '#5a6a8e',
-  pad: '#24304c',
-  tail: '#33415f',
+  // Designed feline indigo — one surface family, not mixed primitives.
+  deep: '#141b30',
+  base: '#2a3556',
+  light: '#3f4d72',
+  muzzle: '#5a6a8c',
+  cheek: '#364564',
+  brow: '#1c2640',
+  paw: '#55658a',
+  pad: '#1e2740',
+  tail: '#2e3c5c',
+  inner: '#2a2038',
 }
 
 const ACCENT = {
-  cyan: '#74e9f2',
-  cyanBright: '#c6ffff',
+  cyan: '#5fdce8',
+  cyanBright: '#b8f7ff',
   violet: '#c78afa',
-  warm: '#b95a4e',
-  amber: '#efaa56',
+  warm: '#a85a4e',
+  amber: '#e8a04a',
   red: '#e4526e',
   gold: '#f1d982',
+  eye: '#7aeff8',
 }
 
 /**
- * Compact athletic Thread Cat body.
- * Goals from gameplay camera: connected feline silhouette, readable paws/head,
- * stocky limbs (no spider tubes), restrained ribbon, grounded feet.
- * Bone names and bind hierarchy stay fixed — only mesh volume and placement change.
+ * Authored feline Thread Cat body language.
+ * One connected mass: skull → neck → chest → abdomen → haunches → limbs.
+ * Eyes are small slits set into the skull — never an alien mask.
+ * Bone names / bind hierarchy stay fixed; only mesh volume changes.
  */
 function buildBodyGeometry() {
   const builder = new SkinnedGeometryBuilder()
 
-  // Pelvis / haunches — wide athletic base that carries the rear silhouette.
-  addEllipsoid(builder, new THREE.Vector3(0, 0.68, 0.04), new THREE.Vector3(0.56, 0.38, 0.46), 2, BODY.deep, influenceBetween(
-    new THREE.Vector3(0, 0.4, 0), new THREE.Vector3(0, 0.98, 0), 'pelvis', 'spine',
+  // ── Torso mass (one continuous silhouette) ──────────────────────────────
+  // Haunches / pelvis — wide, weight-bearing rear mass.
+  addEllipsoid(builder, new THREE.Vector3(0, 0.66, 0.06), new THREE.Vector3(0.58, 0.4, 0.5), 2, BODY.deep, influenceBetween(
+    new THREE.Vector3(0, 0.38, 0), new THREE.Vector3(0, 0.96, 0), 'pelvis', 'spine',
   ), (vertex) => {
-    if (vertex.y < -0.15) vertex.x *= 1.08
-    if (vertex.z > 0.2) vertex.z *= 1.1
+    if (vertex.y < -0.2) vertex.x *= 1.12
+    if (vertex.z > 0.15) vertex.z *= 1.14
   })
-  // Lower abdomen bridge — kills the disconnected chest/hip gap.
-  addEllipsoid(builder, new THREE.Vector3(0, 0.96, 0.01), new THREE.Vector3(0.48, 0.36, 0.4), 2, BODY.base, influenceBetween(
-    new THREE.Vector3(0, 0.7, 0), new THREE.Vector3(0, 1.28, 0), 'pelvis', 'spine',
+  // Abdomen — continuous taper into chest (kills the "stacked spheres" read).
+  addEllipsoid(builder, new THREE.Vector3(0, 0.94, 0.02), new THREE.Vector3(0.5, 0.34, 0.42), 2, BODY.base, influenceBetween(
+    new THREE.Vector3(0, 0.68, 0), new THREE.Vector3(0, 1.24, 0), 'pelvis', 'spine',
   ), (vertex) => {
-    if (vertex.y < -0.2) vertex.x *= 0.92
+    if (vertex.y < -0.25) vertex.x *= 0.94
+    if (vertex.z < -0.1) vertex.z *= 0.92
   })
-  // Chest barrel — strong forward volume without becoming a sphere.
-  addEllipsoid(builder, new THREE.Vector3(0, 1.3, -0.02), new THREE.Vector3(0.62, 0.5, 0.48), 3, BODY.base, influenceBetween(
-    new THREE.Vector3(0, 1.02, 0), new THREE.Vector3(0, 1.62, -0.02), 'spine', 'chest',
+  // Ribcage / chest — athletic barrel, slightly forward.
+  addEllipsoid(builder, new THREE.Vector3(0, 1.28, -0.04), new THREE.Vector3(0.6, 0.48, 0.5), 3, BODY.base, influenceBetween(
+    new THREE.Vector3(0, 1.0, 0), new THREE.Vector3(0, 1.58, -0.03), 'spine', 'chest',
   ), (vertex) => {
-    if (vertex.y < -0.2) vertex.x *= 0.9
-    if (vertex.y > 0.25) vertex.x *= 1.06
-    if (vertex.z < -0.15) vertex.z *= 1.08
+    if (vertex.y < -0.25) vertex.x *= 0.88
+    if (vertex.y > 0.28) vertex.x *= 1.05
+    if (vertex.z < -0.2) vertex.z *= 1.1
   })
-  // Thick neck collar so head never floats off the torso.
-  addTube(builder, new THREE.Vector3(0, 1.46, -0.03), new THREE.Vector3(0, 1.78, -0.08), 0.28, 0.24, BODY.base, 'chest', 'neck', 14, 10)
-  addEllipsoid(builder, new THREE.Vector3(0, 1.66, -0.05), new THREE.Vector3(0.3, 0.2, 0.28), 2, BODY.light, influenceBetween(
-    new THREE.Vector3(0, 1.5, 0), new THREE.Vector3(0, 1.86, -0.06), 'neck', 'head',
+  // Sternum / collarbone bridge for neck attachment.
+  addEllipsoid(builder, new THREE.Vector3(0, 1.5, -0.08), new THREE.Vector3(0.36, 0.18, 0.3), 2, BODY.light, rigid('chest'))
+
+  // ── Neck → head (continuous feline transition) ──────────────────────────
+  addTube(builder, new THREE.Vector3(0, 1.48, -0.06), new THREE.Vector3(0, 1.76, -0.12), 0.26, 0.2, BODY.base, 'chest', 'neck', 12, 8)
+  addEllipsoid(builder, new THREE.Vector3(0, 1.7, -0.1), new THREE.Vector3(0.24, 0.16, 0.22), 1, BODY.light, influenceBetween(
+    new THREE.Vector3(0, 1.55, 0), new THREE.Vector3(0, 1.88, -0.1), 'neck', 'head',
   ))
 
-  // Head — compact feline, slightly larger face plane for rear/side readability.
-  addEllipsoid(builder, new THREE.Vector3(0, 1.96, -0.12), new THREE.Vector3(0.54, 0.46, 0.5), 3, BODY.light, rigid('head'), (vertex) => {
-    if (vertex.y < -0.12) vertex.x *= 0.86
-    if (vertex.z < -0.08) vertex.z *= 0.9
-    if (vertex.y > 0.22) vertex.x *= 0.92
+  // Skull — slightly longer than tall, feline wedge, not a sphere.
+  addEllipsoid(builder, new THREE.Vector3(0, 1.96, -0.14), new THREE.Vector3(0.48, 0.42, 0.48), 3, BODY.light, rigid('head'), (vertex) => {
+    if (vertex.y < -0.15) vertex.x *= 0.82
+    if (vertex.z < -0.1) vertex.z *= 0.88
+    if (vertex.y > 0.28) { vertex.x *= 0.88; vertex.z *= 0.9 }
+    if (vertex.z > 0.2) vertex.z *= 0.85
   })
-  // Cheeks for muzzle transition.
+  // Forehead plane (feline brow shelf — not human eyebrows).
+  addEllipsoid(builder, new THREE.Vector3(0, 2.1, -0.28), new THREE.Vector3(0.36, 0.12, 0.22), 1, BODY.brow, rigid('head'), (vertex) => {
+    if (vertex.z > 0) vertex.z *= 0.5
+  })
+  // Cheek mass bridging skull to muzzle.
   for (const side of [-1, 1] as const) {
-    addEllipsoid(builder, new THREE.Vector3(side * 0.28, 1.88, -0.34), new THREE.Vector3(0.16, 0.14, 0.18), 1, BODY.cheek, rigid('head'))
+    addEllipsoid(builder, new THREE.Vector3(side * 0.26, 1.9, -0.36), new THREE.Vector3(0.14, 0.12, 0.18), 1, BODY.cheek, rigid('head'))
   }
-  // Muzzle block — longer + thicker so it survives gameplay distance.
-  addEllipsoid(builder, new THREE.Vector3(0, 1.82, -0.52), new THREE.Vector3(0.34, 0.2, 0.28), 2, BODY.muzzle, rigid('head'), (vertex) => {
-    if (vertex.y > 0.1) vertex.x *= 0.88
-    if (vertex.z > 0.15) vertex.z *= 0.7
+  // Muzzle — short tapered snout, not a floating blob.
+  addEllipsoid(builder, new THREE.Vector3(0, 1.86, -0.52), new THREE.Vector3(0.28, 0.16, 0.26), 2, BODY.muzzle, rigid('head'), (vertex) => {
+    if (vertex.y > 0.15) vertex.x *= 0.78
+    if (vertex.z > 0.2) vertex.z *= 0.55
   })
-  // Brow ridge for face plane contrast.
-  addBox(builder, new THREE.Vector3(0, 2.08, -0.48), new THREE.Vector3(0.42, 0.07, 0.12), new THREE.Euler(0.18, 0, 0), BODY.deep, 'head', 1)
+  // Chin soft under-bite for silhouette.
+  addEllipsoid(builder, new THREE.Vector3(0, 1.76, -0.48), new THREE.Vector3(0.16, 0.08, 0.14), 1, BODY.cheek, rigid('head'))
 
+  // Ears — low on the skull, wide base, integrated (not antennae).
   for (const side of [-1, 1] as const) {
-    // Triangular ears — slightly wider base, less needle-like.
-    const ear = new THREE.ConeGeometry(0.26, 0.5, 3, 3, false)
-    const rotation = new THREE.Euler(-0.08, side * 0.08, side * -0.16)
+    const ear = new THREE.ConeGeometry(0.22, 0.42, 3, 2, false)
     builder.add(ear, {
       color: BODY.light,
       influence: rigid(side < 0 ? 'earL' : 'earR'),
-      matrix: matrixAt(new THREE.Vector3(side * 0.32, 2.32, -0.1), new THREE.Vector3(1.05, 1, 0.78), rotation),
+      matrix: matrixAt(
+        new THREE.Vector3(side * 0.28, 2.26, -0.12),
+        new THREE.Vector3(1.1, 1, 0.7),
+        new THREE.Euler(-0.12, side * 0.12, side * -0.22),
+      ),
     })
-    // Inner ear accent volume (body mesh, not glow).
-    addEllipsoid(builder, new THREE.Vector3(side * 0.32, 2.24, -0.14), new THREE.Vector3(0.08, 0.14, 0.06), 1, BODY.muzzle, rigid(side < 0 ? 'earL' : 'earR'))
-    // Deltoid / shoulder mass so arms attach to the chest.
-    addEllipsoid(builder, new THREE.Vector3(side * 0.5, 1.42, 0.02), new THREE.Vector3(0.28, 0.26, 0.3), 2, BODY.light, rigid('chest'))
+    addEllipsoid(builder, new THREE.Vector3(side * 0.28, 2.18, -0.16), new THREE.Vector3(0.07, 0.12, 0.05), 1, BODY.inner, rigid(side < 0 ? 'earL' : 'earR'))
+    // Shoulder deltoid mass — arm root continuity.
+    addEllipsoid(builder, new THREE.Vector3(side * 0.48, 1.4, 0.0), new THREE.Vector3(0.26, 0.24, 0.28), 2, BODY.light, rigid('chest'))
   }
 
+  // ── Arms ────────────────────────────────────────────────────────────────
   const armSegments = [
     { side: -1 as const, upper: 'upperArmL' as const, lower: 'lowerArmL' as const, paw: 'pawL' as const },
     { side: 1 as const, upper: 'upperArmR' as const, lower: 'lowerArmR' as const, paw: 'pawR' as const },
   ]
   armSegments.forEach(({ side, upper, lower, paw }) => {
-    // Shorter, thicker arms pulled closer to the body.
-    const shoulder = new THREE.Vector3(side * 0.48, 1.44, 0.02)
-    const elbow = new THREE.Vector3(side * 0.5, 1.08, 0.04)
-    const wrist = new THREE.Vector3(side * 0.46, 0.72, -0.02)
-    addTube(builder, shoulder, elbow, 0.2, 0.165, BODY.light, upper, lower, 12, 10)
-    addTube(builder, elbow, wrist, 0.165, 0.13, BODY.base, lower, paw, 12, 10)
-    // Readable front paw pad + slight digit bulk.
-    addEllipsoid(builder, new THREE.Vector3(side * 0.45, 0.64, -0.14), new THREE.Vector3(0.24, 0.18, 0.3), 2, BODY.paw, rigid(paw), (vertex) => {
-      if (vertex.z < 0) vertex.z *= 1.16
-      if (vertex.y > 0.2) vertex.y *= 0.75
+    const shoulder = new THREE.Vector3(side * 0.46, 1.42, 0.02)
+    const elbow = new THREE.Vector3(side * 0.48, 1.1, 0.05)
+    const wrist = new THREE.Vector3(side * 0.44, 0.78, 0.0)
+    addTube(builder, shoulder, elbow, 0.185, 0.15, BODY.light, upper, lower, 10, 8)
+    addTube(builder, elbow, wrist, 0.15, 0.12, BODY.base, lower, paw, 10, 8)
+    // Blocky plantable front paw.
+    addEllipsoid(builder, new THREE.Vector3(side * 0.43, 0.7, -0.12), new THREE.Vector3(0.22, 0.16, 0.28), 2, BODY.paw, rigid(paw), (vertex) => {
+      if (vertex.z < 0) vertex.z *= 1.15
+      if (vertex.y > 0.25) vertex.y *= 0.7
     })
     for (const toe of [-1, 0, 1] as const) {
-      addEllipsoid(
-        builder,
-        new THREE.Vector3(side * 0.45 + toe * 0.07, 0.58, -0.3),
-        new THREE.Vector3(0.055, 0.045, 0.08),
-        1,
-        BODY.pad,
-        rigid(paw),
-      )
+      addEllipsoid(builder, new THREE.Vector3(side * 0.43 + toe * 0.065, 0.64, -0.28), new THREE.Vector3(0.05, 0.04, 0.07), 1, BODY.pad, rigid(paw))
     }
   })
 
+  // ── Legs ────────────────────────────────────────────────────────────────
   const legSegments = [
     { side: -1 as const, thigh: 'thighL' as const, shin: 'shinL' as const, foot: 'footL' as const },
     { side: 1 as const, thigh: 'thighR' as const, shin: 'shinR' as const, foot: 'footR' as const },
   ]
   legSegments.forEach(({ side, thigh, shin, foot }) => {
-    // Stocky digitigrade legs: thick thighs, forward knee, large grounded feet.
-    const hip = new THREE.Vector3(side * 0.28, 0.66, 0.04)
-    const knee = new THREE.Vector3(side * 0.29, 0.08, 0.1)
-    const ankle = new THREE.Vector3(side * 0.27, -0.52, -0.02)
-    addTube(builder, hip, knee, 0.255, 0.195, BODY.base, thigh, shin, 14, 12)
-    addTube(builder, knee, ankle, 0.195, 0.145, BODY.light, shin, foot, 14, 12)
-    // Large plantable foot — primary contact silhouette from rear camera.
-    addEllipsoid(builder, new THREE.Vector3(side * 0.27, -0.72, -0.22), new THREE.Vector3(0.32, 0.2, 0.52), 2, BODY.paw, rigid(foot), (vertex) => {
+    const hip = new THREE.Vector3(side * 0.28, 0.64, 0.05)
+    const knee = new THREE.Vector3(side * 0.3, 0.12, 0.12)
+    const ankle = new THREE.Vector3(side * 0.28, -0.48, 0.0)
+    addTube(builder, hip, knee, 0.24, 0.185, BODY.base, thigh, shin, 12, 10)
+    addTube(builder, knee, ankle, 0.185, 0.14, BODY.light, shin, foot, 12, 10)
+    // Grounded rear paw — primary contact silhouette.
+    addEllipsoid(builder, new THREE.Vector3(side * 0.28, -0.7, -0.2), new THREE.Vector3(0.3, 0.18, 0.48), 2, BODY.paw, rigid(foot), (vertex) => {
       if (vertex.z < 0) vertex.z *= 1.12
-      if (vertex.y > 0.2) vertex.y *= 0.72
+      if (vertex.y > 0.2) vertex.y *= 0.7
     })
-    // Heel pad + three toe pads for plant readability.
-    addEllipsoid(builder, new THREE.Vector3(side * 0.27, -0.78, -0.02), new THREE.Vector3(0.14, 0.06, 0.14), 1, BODY.pad, rigid(foot))
+    addEllipsoid(builder, new THREE.Vector3(side * 0.28, -0.76, 0.0), new THREE.Vector3(0.12, 0.055, 0.12), 1, BODY.pad, rigid(foot))
     for (const toe of [-1, 0, 1] as const) {
-      addEllipsoid(
-        builder,
-        new THREE.Vector3(side * 0.27 + toe * 0.09, -0.8, -0.42),
-        new THREE.Vector3(0.07, 0.05, 0.1),
-        1,
-        BODY.pad,
-        rigid(foot),
-      )
+      addEllipsoid(builder, new THREE.Vector3(side * 0.28 + toe * 0.085, -0.78, -0.4), new THREE.Vector3(0.065, 0.045, 0.09), 1, BODY.pad, rigid(foot))
     }
   })
 
-  // Tail root fuses into the pelvis haunch before tapering.
-  const tailRoot = new THREE.Vector3(0.18, 0.78, 0.32)
-  const tailStart = new THREE.Vector3(0.28, 0.72, 0.34)
-  const tailMid = new THREE.Vector3(0.58, 0.58, 0.5)
-  const tailTip = new THREE.Vector3(0.86, 0.42, 0.58)
-  const tailEnd = new THREE.Vector3(1.05, 0.48, 0.5)
-  addEllipsoid(builder, tailRoot, new THREE.Vector3(0.16, 0.14, 0.16), 1, BODY.base, rigid('pelvis'))
-  addTube(builder, tailStart, tailMid, 0.15, 0.12, BODY.base, 'tailBase', 'tailMid', 12, 10)
-  addTube(builder, tailMid, tailTip, 0.12, 0.09, BODY.tail, 'tailMid', 'tailTip', 12, 10)
-  addTube(builder, tailTip, tailEnd, 0.09, 0.04, BODY.light, 'tailTip', 'tailTip', 10, 8)
+  // ── Tail (from pelvis haunch, not floating) ─────────────────────────────
+  const tailRoot = new THREE.Vector3(0.16, 0.76, 0.34)
+  const tailStart = new THREE.Vector3(0.26, 0.7, 0.36)
+  const tailMid = new THREE.Vector3(0.54, 0.56, 0.5)
+  const tailTip = new THREE.Vector3(0.8, 0.44, 0.56)
+  const tailEnd = new THREE.Vector3(0.98, 0.5, 0.48)
+  addEllipsoid(builder, tailRoot, new THREE.Vector3(0.15, 0.14, 0.15), 1, BODY.base, rigid('pelvis'))
+  addTube(builder, tailStart, tailMid, 0.13, 0.105, BODY.base, 'tailBase', 'tailMid', 10, 8)
+  addTube(builder, tailMid, tailTip, 0.105, 0.08, BODY.tail, 'tailMid', 'tailTip', 10, 8)
+  addTube(builder, tailTip, tailEnd, 0.08, 0.035, BODY.light, 'tailTip', 'tailTip', 8, 6)
 
   return builder.build('ThreadCat_Body_Geometry')
 }
@@ -374,84 +373,85 @@ function buildAccentGeometry(
   const echoTier = unlocked.has('echo-core') ? visualTier(mutationDepths, 'echo-core') : 0
 
   for (const side of [-1, 1] as const) {
-    // Wider slit eyes — must read at rear/side gameplay distance.
-    const eye = new THREE.OctahedronGeometry(1, 1)
+    // Small feline slit eyes set INTO the skull — never a mask.
+    // Width modest; height thin; no glowing socket plates.
+    const eye = new THREE.OctahedronGeometry(1, 0)
     builder.add(eye, {
-      color: alienEyes ? ACCENT.violet : ACCENT.cyan,
+      color: alienEyes ? ACCENT.violet : ACCENT.eye,
       influence: rigid('head'),
       matrix: matrixAt(
-        new THREE.Vector3(side * 0.2, 2.0, -0.58),
-        new THREE.Vector3(0.17 + alienTier * 0.012, 0.055 + alienTier * 0.004, 0.03),
-        new THREE.Euler(0, 0, side * 0.16),
+        new THREE.Vector3(side * 0.16, 1.98, -0.54),
+        new THREE.Vector3(0.1 + alienTier * 0.008, 0.032 + alienTier * 0.002, 0.022),
+        new THREE.Euler(0.05, 0, side * 0.18),
       ),
     })
-    // Subtle eye socket depth so the face isn't just flat glow.
+    // Soft lid shadow (body color, not emissive).
     addBox(
       builder,
-      new THREE.Vector3(side * 0.2, 2.0, -0.54),
-      new THREE.Vector3(0.2, 0.08, 0.04),
-      new THREE.Euler(0, 0, side * 0.12),
-      BODY.deep,
+      new THREE.Vector3(side * 0.16, 2.01, -0.52),
+      new THREE.Vector3(0.11, 0.018, 0.02),
+      new THREE.Euler(0.1, 0, side * 0.12),
+      BODY.brow,
       'head',
     )
     if (alienEyes) {
+      // Mutation brow mark — small, not a second face.
       addBox(
         builder,
-        new THREE.Vector3(side * 0.2, 2.12 + alienTier * 0.002, -0.56),
-        new THREE.Vector3(0.19 + alienTier * 0.012, 0.024 + alienTier * 0.002, 0.024),
-        new THREE.Euler(0, 0, side * 0.2),
+        new THREE.Vector3(side * 0.16, 2.08 + alienTier * 0.002, -0.52),
+        new THREE.Vector3(0.1 + alienTier * 0.008, 0.014, 0.016),
+        new THREE.Euler(0, 0, side * 0.16),
         ACCENT.violet,
         'head',
       )
       addBox(
         builder,
-        new THREE.Vector3(side * 0.32, 2.36, 0.01),
-        new THREE.Vector3(0.04 + alienTier * 0.005, 0.1 + alienTier * 0.007, 0.024),
-        new THREE.Euler(0.05, 0, side * -0.16),
+        new THREE.Vector3(side * 0.28, 2.3, -0.02),
+        new THREE.Vector3(0.03 + alienTier * 0.004, 0.08 + alienTier * 0.005, 0.02),
+        new THREE.Euler(0.05, 0, side * -0.14),
         ACCENT.violet,
         side < 0 ? 'earL' : 'earR',
       )
     }
   }
+  // Tiny warm nose at muzzle tip.
   const nose = new THREE.TetrahedronGeometry(1, 0)
   builder.add(nose, {
     color: ACCENT.warm,
     influence: rigid('head'),
-    matrix: matrixAt(new THREE.Vector3(0, 1.82, -0.74), new THREE.Vector3(0.085, 0.065, 0.07), new THREE.Euler(0.22, 0, 0)),
+    matrix: matrixAt(new THREE.Vector3(0, 1.84, -0.72), new THREE.Vector3(0.06, 0.045, 0.05), new THREE.Euler(0.35, 0, Math.PI)),
   })
 
-  // Inset Echo Core — identity marker, never larger than the body mass.
-  const core = new THREE.IcosahedronGeometry(1, 2)
+  // Echo Core recessed into the back — part of torso language.
+  const core = new THREE.IcosahedronGeometry(1, 1)
   builder.add(core, {
     color: unlocked.has('echo-core') ? ACCENT.cyanBright : ACCENT.cyan,
     influence: rigid('chest'),
     matrix: matrixAt(
-      new THREE.Vector3(0, 1.22, 0.4),
-      new THREE.Vector3(0.12 + echoTier * 0.006, 0.13 + echoTier * 0.008, 0.06 + echoTier * 0.002),
+      new THREE.Vector3(0, 1.22, 0.38),
+      new THREE.Vector3(0.1 + echoTier * 0.005, 0.11 + echoTier * 0.006, 0.05 + echoTier * 0.002),
       new THREE.Euler(0, 0, Math.PI / 4),
     ),
   })
-  // Core housing recesses the glow into the back instead of floating ornaments.
-  for (let index = 0; index < 4; index += 1) {
-    const angle = index * Math.PI * 0.5 + Math.PI * 0.25
+  // Soft housing ring (body material language).
+  for (let index = 0; index < 3; index += 1) {
+    const angle = index * (Math.PI * 2 / 3)
     addBox(
       builder,
-      new THREE.Vector3(Math.cos(angle) * 0.16, 1.22 + Math.sin(angle) * 0.17, 0.38),
-      new THREE.Vector3(0.045, 0.11, 0.045),
+      new THREE.Vector3(Math.cos(angle) * 0.14, 1.22 + Math.sin(angle) * 0.14, 0.36),
+      new THREE.Vector3(0.035, 0.08, 0.035),
       new THREE.Euler(0, 0, angle),
       BODY.deep,
       'chest',
     )
   }
 
-  // Restrained thread ribbon — secondary silhouette accent, not a second body.
-  const ribbonStart = new THREE.Vector3(-0.3, 1.48, 0.3)
-  const ribbonMid = new THREE.Vector3(-0.42, 1.2, 0.42)
-  const ribbonTip = new THREE.Vector3(-0.58, 0.94, 0.52)
-  const ribbonEnd = new THREE.Vector3(-0.7, 0.8, 0.56)
-  addTube(builder, ribbonStart, ribbonMid, 0.055, 0.045, ACCENT.warm, 'ribbonBase', 'ribbonMid', 8, 8)
-  addTube(builder, ribbonMid, ribbonTip, 0.045, 0.032, ACCENT.warm, 'ribbonMid', 'ribbonTip', 8, 8)
-  addTube(builder, ribbonTip, ribbonEnd, 0.032, 0.014, ACCENT.amber, 'ribbonTip', 'ribbonTip', 8, 6)
+  // Minimal ribbon — short warm accent, never a second body.
+  const ribbonStart = new THREE.Vector3(-0.26, 1.46, 0.26)
+  const ribbonMid = new THREE.Vector3(-0.36, 1.22, 0.36)
+  const ribbonTip = new THREE.Vector3(-0.48, 1.02, 0.42)
+  addTube(builder, ribbonStart, ribbonMid, 0.045, 0.035, ACCENT.warm, 'ribbonBase', 'ribbonMid', 6, 6)
+  addTube(builder, ribbonMid, ribbonTip, 0.035, 0.018, ACCENT.amber, 'ribbonMid', 'ribbonTip', 6, 5)
 
   if (visible('cat-scratch')) {
     const tier = visualTier(mutationDepths, 'cat-scratch')

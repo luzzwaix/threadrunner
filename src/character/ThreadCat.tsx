@@ -125,8 +125,8 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
       playbackRef.current,
     )
     const showcase = presentation !== 'run'
-    // Larger gameplay silhouette for rear-camera readability; hitbox unchanged.
-    const baseScale = presentation === 'memory' ? 0.86 : presentation === 'reveal' ? 0.82 : 0.7
+    // Readable feline silhouette at gameplay distance; hitbox unchanged.
+    const baseScale = presentation === 'memory' ? 0.88 : presentation === 'reveal' ? 0.84 : 0.72
     const pickup = THREE.MathUtils.clamp(runtimeModel.pop / 0.4, 0, 1)
     const mutationPulse = THREE.MathUtils.clamp(runtimeModel.mutationPulse, 0, 1)
     const restartRecovery = showcase ? 0 : runtimeModel.restartPulse
@@ -135,12 +135,20 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
     // Visual root only — never mutates model.playerX / jumpY / lane gameplay authority.
     const rootX = runtimeModel.playerX - metrics.deathProgress * 0.06 * metrics.collisionSide
     root.current.position.set(rootX, 0.72 + runtimeModel.jumpY + metrics.bob - metrics.deathProgress * 0.18, playerZ)
+    // Root lean amplifies authored lateral body bend — still no gameplay authority change.
     root.current.rotation.z = showcase
       ? 0
-      : runtimeModel.lean * 0.34 + metrics.deathProgress * 0.84 * metrics.collisionSide - runtimeModel.nearMissPulse * 0.07 * (runtimeModel.switchDirection || 1)
+      : runtimeModel.lean * 0.42
+        + metrics.switchIntent * 0.1
+        + metrics.deathProgress * 0.84 * metrics.collisionSide
+        - runtimeModel.nearMissPulse * 0.07 * (runtimeModel.switchDirection || 1)
     root.current.rotation.x = showcase
       ? 0
-      : metrics.deathProgress * 1.02 + (metrics.runWeight ? Math.sin(metrics.phase * 2) * 0.014 : 0) - restartRecovery * 0.1
+      : metrics.deathProgress * 1.02
+        + (metrics.runWeight ? Math.sin(metrics.phase * 2) * 0.02 : 0)
+        - restartRecovery * 0.1
+        - metrics.landing * 0.06
+        + metrics.anticipation * 0.05
     if (presentation === 'memory') {
       const memoryYaw = selectedMutationId ? THREAD_CAT_MUTATION_SOCKETS[selectedMutationId].memoryYaw : 2.48
       root.current.rotation.y = THREE.MathUtils.damp(
