@@ -17,6 +17,16 @@ import {
   laneFloatToX,
 } from '../src/game/collision'
 import { createLocalPlatform, MemoryStorage } from '../src/platform/localPlatform'
+import { runPhaseDirectorSelfTest } from '../src/experience/runPhases.selftest'
+import { runBossDirectorSelfTest } from '../src/boss/bossDirector.selftest'
+import {
+  MAX_FRACTURE_FRAGMENTS,
+  MIN_FRACTURE_FRAGMENTS,
+  ThreadCatFracturePool,
+  runFracturePoolSelfTest,
+} from '../src/effects/fracturePool'
+import { runDeathEchoSelfTest } from '../src/memory/deathEcho'
+import { runThreadCatRigSelfTest } from '../src/character/rig.selftest'
 
 function testDirector() {
   const result = runDirectorSelfTest()
@@ -188,12 +198,68 @@ async function testPlatformFallback() {
   return 'mock comments / vote snapshot / tomorrow config'
 }
 
+function testRunPhases() {
+  const result = runPhaseDirectorSelfTest()
+  assert.equal(result.ok, true, result.problems.join('\n'))
+  assert.equal(result.checkedSeeds, 5)
+  assert.ok(result.checkedSnapshots > 100)
+  return `${result.checkedSeeds} seeds / ${result.checkedSnapshots} distance snapshots`
+}
+
+function testBossDirector() {
+  const result = runBossDirectorSelfTest()
+  assert.equal(result.ok, true, result.problems.join('\n'))
+  assert.equal(result.checkedSeeds, 5)
+  assert.equal(result.checkedAttacks, 15)
+  assert.equal(result.checkedWindows, 40)
+  return `${result.checkedSeeds} seeds / ${result.checkedAttacks} attacks / ${result.checkedWindows} safe windows`
+}
+
+function testFracturePool() {
+  const result = runFracturePoolSelfTest()
+  assert.equal(result.passed, true)
+  assert.equal(result.fragmentCount, 112)
+  assert.equal(result.deterministic, true)
+  assert.equal(result.finiteTransforms, true)
+  assert.equal(result.reusedBuffers, true)
+  assert.equal(result.reconstructed, true)
+  assert.deepEqual(result.phasesVisited, ['impact', 'fracture', 'orbit', 'reconstruct', 'complete'])
+  assert.equal(new ThreadCatFracturePool(1).count, MIN_FRACTURE_FRAGMENTS)
+  assert.equal(new ThreadCatFracturePool(999).count, MAX_FRACTURE_FRAGMENTS)
+  return `${result.fragmentCount} pooled fragments / deterministic / finite / reusable`
+}
+
+function testDeathEcho() {
+  const result = runDeathEchoSelfTest()
+  assert.ok(result.samples > 0 && result.samples <= 68)
+  assert.ok(result.serializedBytes < 7000)
+  assert.ok(result.windowSeconds <= 6.61)
+  assert.equal(result.collisionParticipation, false)
+  assert.equal(result.terminalPosePreserved, true)
+  return `${result.samples} samples / ${result.serializedBytes} bytes / non-colliding`
+}
+
+function testThreadCatRig() {
+  const result = runThreadCatRigSelfTest()
+  assert.equal(result.boneCount, 26)
+  assert.equal(result.normalizedSkinning, true)
+  assert.equal(result.validMutationSockets, 6)
+  assert.equal(result.visibleMutationLayers, 6)
+  assert.equal(result.distinctDepthStates, 5)
+  return '26 bones / normalized weights / 6 sockets / 5 depth states'
+}
+
 const results = [
   ['director', testDirector()],
   ['collision', testCollisionFairness()],
   ['community', testCommunityDomain()],
   ['profile', testProfileDomain()],
   ['platform', await testPlatformFallback()],
+  ['run phases', testRunPhases()],
+  ['boss director', testBossDirector()],
+  ['fracture pool', testFracturePool()],
+  ['death echo', testDeathEcho()],
+  ['Thread Cat rig', testThreadCatRig()],
 ]
 
 for (const [name, detail] of results) console.log(`PASS ${name}: ${detail}`)
