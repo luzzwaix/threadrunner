@@ -25,6 +25,8 @@ import {
   ThreadCatFracturePool,
   runFracturePoolSelfTest,
 } from '../src/effects/fracturePool'
+import { runDeathEchoSelfTest } from '../src/memory/deathEcho'
+import { runThreadCatRigSelfTest } from '../src/character/rig.selftest'
 
 function testDirector() {
   const result = runDirectorSelfTest()
@@ -227,6 +229,26 @@ function testFracturePool() {
   return `${result.fragmentCount} pooled fragments / deterministic / finite / reusable`
 }
 
+function testDeathEcho() {
+  const result = runDeathEchoSelfTest()
+  assert.ok(result.samples > 0 && result.samples <= 68)
+  assert.ok(result.serializedBytes < 7000)
+  assert.ok(result.windowSeconds <= 6.61)
+  assert.equal(result.collisionParticipation, false)
+  assert.equal(result.terminalPosePreserved, true)
+  return `${result.samples} samples / ${result.serializedBytes} bytes / non-colliding`
+}
+
+function testThreadCatRig() {
+  const result = runThreadCatRigSelfTest()
+  assert.equal(result.boneCount, 26)
+  assert.equal(result.normalizedSkinning, true)
+  assert.equal(result.validMutationSockets, 6)
+  assert.equal(result.visibleMutationLayers, 6)
+  assert.equal(result.distinctDepthStates, 5)
+  return '26 bones / normalized weights / 6 sockets / 5 depth states'
+}
+
 const results = [
   ['director', testDirector()],
   ['collision', testCollisionFairness()],
@@ -236,6 +258,8 @@ const results = [
   ['run phases', testRunPhases()],
   ['boss director', testBossDirector()],
   ['fracture pool', testFracturePool()],
+  ['death echo', testDeathEcho()],
+  ['Thread Cat rig', testThreadCatRig()],
 ]
 
 for (const [name, detail] of results) console.log(`PASS ${name}: ${detail}`)

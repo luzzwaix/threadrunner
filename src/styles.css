@@ -1298,6 +1298,17 @@ button { font: inherit; }
   .hud-top { padding: 18px; }
   .brand-mark { width: 36px; height: 36px; }
   .modifier-panel { left: 18px; top: 42%; width: 150px; padding: 12px 0 10px 13px; }
+  .modifier-panel.is-boss {
+    top: 94px;
+    width: auto;
+    padding: 7px 10px;
+    transform: none;
+    background: rgba(10, 10, 29, .7);
+  }
+  .modifier-panel.is-boss::before,
+  .modifier-panel.is-boss > .eyebrow,
+  .modifier-panel.is-boss .modifier-title { display: none; }
+  .modifier-panel.is-boss .modifier-row { flex-wrap: nowrap; gap: 9px; margin-top: 0; }
   .modifier-title { font-size: 18px; }
   .modifier-row span { font-size: 7px; }
   .run-status { right: 18px; }

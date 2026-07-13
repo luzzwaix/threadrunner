@@ -38,6 +38,20 @@ export interface AudioPreferences {
   sfxVolume: number;
 }
 
+/**
+ * Narrow extension point for procedural music renderers.
+ *
+ * The destination is the existing preference-controlled music bus, so an
+ * adaptive renderer inherits the same mute and volume behavior as the legacy
+ * ambience without creating a second AudioContext.
+ */
+export interface AudioMusicOutput {
+  context: AudioContext;
+  destination: AudioNode;
+}
+
+export type AudioMusicOutputObserver = (output: AudioMusicOutput | null) => void;
+
 type AudioContextConstructor = typeof AudioContext;
 
 interface AudioBuses {
@@ -107,6 +121,7 @@ export class ThreadRunnerAudio {
   private musicSources: AudioScheduledSourceNode[] = [];
   private activeSfxVoices = 0;
   private readonly lastCueAt = new Map<AudioCue, number>();
+  private readonly musicOutputObservers = new Set<AudioMusicOutputObserver>();
 
   /** True only while a context is available and currently running. */
   get unlocked(): boolean {
@@ -119,6 +134,17 @@ export class ThreadRunnerAudio {
 
   getPreferences(): Readonly<AudioPreferences> {
     return { ...this.preferences };
+  }
+
+  /**
+   * Observes the shared, preference-controlled music output. Subscribing is
+   * inert and never creates or resumes an AudioContext. The observer receives
+   * `null` during disposal so external graphs can release their nodes.
+   */
+  observeMusicOutput(observer: AudioMusicOutputObserver): () => void {
+    this.musicOutputObservers.add(observer);
+    observer(this.getMusicOutput());
+    return () => this.musicOutputObservers.delete(observer);
   }
 
   /**
@@ -143,6 +169,7 @@ export class ThreadRunnerAudio {
     }
 
     this.applyPreferences(true);
+    this.notifyMusicOutputObservers();
     if (this.musicWanted && !this.preferences.muted) this.startMusicGraph();
     return this.context.state === "running";
   }
@@ -242,6 +269,7 @@ export class ThreadRunnerAudio {
     this.activeSfxVoices = 0;
     this.noiseBuffer = null;
     this.buses = null;
+    this.notifyMusicOutputObservers();
 
     const context = this.context;
     this.context = null;
@@ -270,6 +298,16 @@ export class ThreadRunnerAudio {
     sfx.connect(master);
     master.connect(limiter).connect(context.destination);
     this.buses = { master, music, sfx, limiter };
+  }
+
+  private getMusicOutput(): AudioMusicOutput | null {
+    if (!this.context || !this.buses || this.context.state === "closed") return null;
+    return { context: this.context, destination: this.buses.music };
+  }
+
+  private notifyMusicOutputObservers(): void {
+    const output = this.getMusicOutput();
+    for (const observer of this.musicOutputObservers) observer(output);
   }
 
   private applyPreferences(immediate = false): void {

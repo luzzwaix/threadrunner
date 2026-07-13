@@ -3,6 +3,7 @@ import { Float, RoundedBox, Sparkles } from '@react-three/drei'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { threadRunnerAudio, type AudioCue } from './audio/audio'
+import { threadRunnerAdaptiveMusic } from './audio/adaptiveMusic'
 import {
   HAZARD_KINDS,
   createDirectorState,
@@ -50,6 +51,18 @@ import {
 import { WatchingThreadBoss } from './boss/WatchingThreadBoss'
 import { ThreadCatFracture } from './effects/ThreadCatFracture'
 import { FRACTURE_TIMELINE_MS, type FracturePhase } from './effects/fracturePool'
+import { DeathEcho } from './memory/DeathEchoGhost'
+import {
+  captureDeathEchoSample,
+  captureDeathEchoTerminalSample,
+  createDeathEchoRecorder,
+  finalizeDeathEcho,
+  loadDeathEcho,
+  sampleDeathEchoAtDistance,
+  saveDeathEcho,
+  type DeathEchoRecorder,
+  type DeathEchoTrace,
+} from './memory/deathEcho'
 
 const LANES = [...LANE_CENTERS]
 const PLAYER_Z = 2.45
@@ -256,6 +269,9 @@ type GameModel = {
   bossCueKey: string | null
   bossProtectedWindowId: string | null
   dailyComplete: boolean
+  runElapsedSeconds: number
+  deathEchoRecorder: DeathEchoRecorder
+  deathEchoTrace: DeathEchoTrace | null
   eventCounter: number
   events: GameEvent[]
   qaIndex: number
@@ -345,6 +361,7 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
     director: runtime.director, pendingHazards: runtime.pendingHazards, hazards: runtime.hazards,
     pickups: makePickups(), phasePlan, bossPlan: createWatchingThreadBossPlan(seed), bossState: createBossEncounterState(),
     bossStarted: false, bossCueKey: null, bossProtectedWindowId: null, dailyComplete: false,
+    runElapsedSeconds: 0, deathEchoRecorder: createDeathEchoRecorder(seed), deathEchoTrace: loadDeathEcho(),
     eventCounter: 0, events: [], qaIndex: 0, qaFrozen: false,
   }
 }
@@ -408,11 +425,33 @@ function restart(model: GameModel) {
   model.bossCueKey = null
   model.bossProtectedWindowId = null
   model.dailyComplete = false
+  model.runElapsedSeconds = 0
+  model.deathEchoRecorder = createDeathEchoRecorder(model.seed)
   emitGameEvent(model, 'restart')
+}
+
+function finalizeRunDeathEcho(model: GameModel, cause: HazardKind | null) {
+  captureDeathEchoTerminalSample(model.deathEchoRecorder, {
+    elapsedSeconds: model.runElapsedSeconds,
+    distance: model.distance,
+    lane: model.lane,
+    playerX: model.playerX,
+    jumpY: model.jumpY,
+  })
+  const deathEcho = finalizeDeathEcho(model.deathEchoRecorder, {
+    elapsedSeconds: model.runElapsedSeconds,
+    distance: model.distance,
+    deathCause: cause,
+  })
+  if (deathEcho) {
+    model.deathEchoTrace = deathEcho
+    saveDeathEcho(deathEcho)
+  }
 }
 
 function kill(model: GameModel, cause: HazardKind, focusX: number) {
   if (model.mode !== 'running') return
+  finalizeRunDeathEcho(model, cause)
   model.mode = 'dying'
   model.deathCause = cause
   model.deathTimer = 0.82
@@ -524,6 +563,8 @@ function startBossEncounter(model: GameModel) {
   model.bossState = createBossEncounterState()
   model.bossCueKey = null
   model.bossProtectedWindowId = null
+  model.milestonePulse = 0
+  model.nearMissPulse = 0
   retireNormalHazards(model)
 
   model.pickups.forEach((pickup) => {
@@ -582,6 +623,7 @@ function updateBossEncounter(model: GameModel, dt: number) {
   }
 
   if (model.bossState.status === 'survived') {
+    finalizeRunDeathEcho(model, null)
     model.dailyComplete = true
     model.speed = 0
     emitGameEvent(model, 'boss_survived')
@@ -657,6 +699,7 @@ function updateModel(model: GameModel, rawDt: number) {
     return
   }
 
+  model.runElapsedSeconds += dt
   const step = dt
   model.speed = Math.min(18.8, 12.8 + model.distance * 0.008)
   const distortionHazard = model.hazards.find((hazard) => gravityFieldAffectsPlayer(hazard, model.playerX, PLAYER_Z))
@@ -696,7 +739,14 @@ function updateModel(model: GameModel, rawDt: number) {
 
   const travel = model.speed * step
   model.distance += travel
-  if (model.distance >= model.nextMilestone) {
+  captureDeathEchoSample(model.deathEchoRecorder, {
+    elapsedSeconds: model.runElapsedSeconds,
+    distance: model.distance,
+    lane: model.lane,
+    playerX: model.playerX,
+    jumpY: model.jumpY,
+  })
+  if (!model.bossStarted && model.distance >= model.nextMilestone) {
     model.milestone = model.nextMilestone
     model.nextMilestone += 100
     model.milestonePulse = 2.2
@@ -1770,6 +1820,9 @@ function GameScene({
       )}
       {presentation === 'run' && <SpeedLines model={model} />}
       {presentation === 'run' && model.mode === 'running' && <EchoPickups model={model} />}
+      {presentation === 'run' && model.mode === 'running' && (
+        <DeathEcho trace={model.deathEchoTrace} currentDistance={() => model.distance} playerZ={PLAYER_Z} />
+      )}
       {presentation === 'run' && <Hazards model={model} />}
       {presentation !== 'run' && <MemoryStage />}
       <PlayerGuide model={model} />
@@ -1939,9 +1992,9 @@ function App() {
   }, [dailyConfig.date])
 
   useEffect(() => {
-    threadRunnerAudio.startMusic()
     const removeGestureUnlock = threadRunnerAudio.installGestureUnlock(window)
     const preferences = threadRunnerAudio.getPreferences()
+    if (!preferences.muted) threadRunnerAdaptiveMusic.start()
     const storedProfile = profileRef.current
     if (
       storedProfile.audio.muted !== preferences.muted
@@ -1955,7 +2008,7 @@ function App() {
     }
     return () => {
       removeGestureUnlock()
-      threadRunnerAudio.stopMusic()
+      threadRunnerAdaptiveMusic.stop()
     }
   }, [])
   const touchStart = useRef<[number, number] | null>(null)
@@ -1996,7 +2049,35 @@ function App() {
       consumedAudioEvent.current = event.id
       const cue = audioCueForEvent(event)
       if (cue) threadRunnerAudio.play(cue, event.value ? Math.min(1.25, 0.8 + event.value * 0.1) : 1)
+      if (event.kind === 'boss_warning') threadRunnerAdaptiveMusic.pulseBossAttack(0.9)
+      if (event.kind === 'death') threadRunnerAdaptiveMusic.triggerDeath()
+      if (event.kind === 'mutation_rebuild') threadRunnerAdaptiveMusic.triggerReconstruction()
+      if (event.kind === 'boss_survived') threadRunnerAdaptiveMusic.triggerCompletion()
     }
+  }, [hud, model])
+
+  useEffect(() => {
+    const phase = getRunPhaseSnapshot(model.phasePlan, model.distance)
+    threadRunnerAdaptiveMusic.setPhaseWeights(phase.visual.music)
+    threadRunnerAdaptiveMusic.setBoss(model.bossStarted && model.bossState.status === 'running' ? 1 : 0)
+    let deathMix = 0
+    if (model.mode === 'dying') {
+      const elapsed = model.deathSequenceMs
+      if (elapsed < FRACTURE_TIMELINE_MS.fractureEnd) {
+        deathMix = 1
+      } else if (elapsed < FRACTURE_TIMELINE_MS.orbitEnd) {
+        const progress = (elapsed - FRACTURE_TIMELINE_MS.fractureEnd)
+          / (FRACTURE_TIMELINE_MS.orbitEnd - FRACTURE_TIMELINE_MS.fractureEnd)
+        deathMix = THREE.MathUtils.lerp(1, 0.62, progress)
+      } else if (elapsed < FRACTURE_TIMELINE_MS.reconstructEnd) {
+        const progress = (elapsed - FRACTURE_TIMELINE_MS.orbitEnd)
+          / (FRACTURE_TIMELINE_MS.reconstructEnd - FRACTURE_TIMELINE_MS.orbitEnd)
+        deathMix = THREE.MathUtils.lerp(0.48, 0.12, progress)
+      } else {
+        deathMix = 0.08
+      }
+    }
+    threadRunnerAdaptiveMusic.setDeath(deathMix)
   }, [hud, model])
 
   useEffect(() => {
@@ -2100,6 +2181,7 @@ function App() {
 
   const toggleAudio = useCallback(() => {
     const nextMuted = threadRunnerAudio.toggleMuted()
+    if (nextMuted) threadRunnerAdaptiveMusic.stop(true)
     setMuted(nextMuted)
     const preferences = threadRunnerAudio.getPreferences()
     const synchronizedProfile = { ...profileRef.current, audio: { ...preferences }, updatedAt: new Date().toISOString() }
@@ -2109,7 +2191,7 @@ function App() {
     if (!nextMuted) {
       void threadRunnerAudio.unlock().then((ready) => {
         if (ready) {
-          threadRunnerAudio.startMusic()
+          threadRunnerAdaptiveMusic.start()
           threadRunnerAudio.play('button')
         }
       })
@@ -2262,7 +2344,22 @@ function App() {
           mutateAlien: communityResults.votes.mutate.alien,
         } : null,
       },
-      audio: { muted, unlocked: threadRunnerAudio.unlocked, musicRequested: threadRunnerAudio.musicRequested },
+      audio: (() => {
+        const adaptive = threadRunnerAdaptiveMusic.getSnapshot()
+        return { muted, unlocked: threadRunnerAudio.unlocked, musicRequested: adaptive.requested, adaptive }
+      })(),
+      deathEcho: (() => {
+        const trace = model.deathEchoTrace
+        const playback = trace ? sampleDeathEchoAtDistance(trace, model.distance) : null
+        return {
+          stored: Boolean(trace),
+          samples: trace?.samples.length ?? 0,
+          deathDistance: trace?.deathDistance ?? null,
+          active: playback?.active ?? false,
+          complete: playback?.complete ?? false,
+          collisionParticipation: false,
+        }
+      })(),
       revealedMutation,
       profile: {
         bestScore: profile.bestScore,
@@ -2459,7 +2556,7 @@ function App() {
         <div className="milestone-callout" key={hud.milestone}>DEPTH {hud.milestone} <span>THE THREAD TIGHTENS</span></div>
       )}
 
-      <aside className="modifier-panel">
+      <aside className={`modifier-panel ${model.bossStarted ? 'is-boss' : ''}`}>
         <div className="eyebrow">TODAY'S THREAD</div>
         <div className="modifier-title">Cats + Drama + Alien</div>
         <div className="modifier-row">
