@@ -105,69 +105,84 @@ export function applyThreadCatPose(
     ? Math.sin(elapsed * 2.02 + snapshot.phase * 0.11) * 0.11
     : idleTail
   const preSwitchTail = -model.switchDirection * model.switchPulse * 0.16
+  // Reconstruction settle order: torso is authored primary; head mid; ears/tail/ribbon last.
   const reconstruction = snapshot.id === 'reconstruction' ? snapshot.normalized : 0
-  const settle = 1 - reconstruction * 0.85
+  const headResolve = reconstruction > 0 ? THREE.MathUtils.smoothstep(reconstruction, 0.28, 0.78) : 1
+  const extremitySettle = reconstruction > 0 ? THREE.MathUtils.smoothstep(reconstruction, 0.55, 1) : 1
+  const collapseHold = reconstruction > 0 ? (1 - headResolve) : 1
 
   // Head / neck hazard awareness + near-miss glance (secondary only).
+  // During reconstruction, head resolves after the upright torso primary pose.
   dampRotation(bones.neck, [
-    0.035 + flight * 0.075 - snapshot.landing * 0.065 - collapse * 0.15 + breath * (showcase ? 0.01 : 0.004),
-    search * 0.42 + headAwareness * 0.44 - snapshot.runWeight * Math.sin(snapshot.phase) * 0.012,
-    nearMiss * snapshot.collisionSide * 0.055,
-  ], 14, safeDt)
+    (0.035 + flight * 0.075 - snapshot.landing * 0.065 - collapse * 0.15 * collapseHold
+      + breath * (showcase ? 0.01 : 0.004)) * (0.35 + 0.65 * headResolve)
+      + (1 - headResolve) * 0.22,
+    (search * 0.42 + headAwareness * 0.44 - snapshot.runWeight * Math.sin(snapshot.phase) * 0.012) * headResolve,
+    nearMiss * snapshot.collisionSide * 0.055 * headResolve,
+  ], reconstruction > 0 ? 9 : 14, safeDt)
   dampRotation(bones.head, [
-    showcase ? breath * 0.01 : -flight * 0.075 - pickup * 0.06 + snapshot.landing * 0.045 + collapse * 0.19,
-    search + headAwareness - snapshot.runWeight * Math.sin(snapshot.phase) * 0.016 - nearMiss * snapshot.collisionSide * 0.095,
-    nearMiss * snapshot.collisionSide * 0.07 + recoil * snapshot.collisionSide * 0.18 + mutationPulse * 0.02,
-  ], 15, safeDt)
+    showcase
+      ? breath * 0.01
+      : (-flight * 0.075 - pickup * 0.06 + snapshot.landing * 0.045 + collapse * 0.19 * collapseHold
+        + mutationPulse * 0.03) * (0.3 + 0.7 * headResolve)
+        + (1 - headResolve) * 0.28,
+    (search + headAwareness - snapshot.runWeight * Math.sin(snapshot.phase) * 0.016
+      - nearMiss * snapshot.collisionSide * 0.095) * headResolve,
+    (nearMiss * snapshot.collisionSide * 0.07 + recoil * snapshot.collisionSide * 0.18 + mutationPulse * 0.02)
+      * headResolve,
+  ], reconstruction > 0 ? 8 : 15, safeDt)
 
-  // Asymmetric ear flicks
+  // Asymmetric ear flicks — settle last during reconstruction.
   dampRotation(bones.earL, [
-    0.012 + recoil * 0.06 - reconstruction * 0.02,
+    0.012 + recoil * 0.06 * collapseHold,
     0,
-    (-0.024 + earFlickLeft + warningReaction * (awarenessSide <= 0 ? 0.09 : 0.045) + nearMiss * 0.07) * settle,
-  ], 12, safeDt)
+    (-0.024 + earFlickLeft + warningReaction * (awarenessSide <= 0 ? 0.09 : 0.045) + nearMiss * 0.07)
+      * extremitySettle
+      + (1 - extremitySettle) * 0.14,
+  ], reconstruction > 0 ? 6 : 12, safeDt)
   dampRotation(bones.earR, [
-    0.012 + recoil * 0.06 - reconstruction * 0.02,
+    0.012 + recoil * 0.06 * collapseHold,
     0,
-    (0.024 - earFlickRight - warningReaction * (awarenessSide >= 0 ? 0.09 : 0.045) - nearMiss * 0.04) * settle,
-  ], 12, safeDt)
+    (0.024 - earFlickRight - warningReaction * (awarenessSide >= 0 ? 0.09 : 0.045) - nearMiss * 0.04)
+      * extremitySettle
+      + (1 - extremitySettle) * -0.12,
+  ], reconstruction > 0 ? 6 : 12, safeDt)
 
-  // Tail follow-through
+  // Tail follow-through — delayed settle after torso lock-in.
   dampRotation(bones.tailBase, [
-    -0.035 + secondaryLift * 0.2 - snapshot.landing * 0.09 + collapse * 0.24,
-    0.075,
-    (0.1 + tailWave + tailLag + preSwitchTail + recoil * snapshot.collisionSide * 0.2) * settle,
-  ], 7.4, safeDt)
+    -0.035 + secondaryLift * 0.2 - snapshot.landing * 0.09 + collapse * 0.24 * collapseHold,
+    0.075 * extremitySettle,
+    (0.1 + tailWave + tailLag + preSwitchTail + recoil * snapshot.collisionSide * 0.2) * extremitySettle
+      + (1 - extremitySettle) * 0.28,
+  ], reconstruction > 0 ? 4.2 : 7.4, safeDt)
   dampRotation(bones.tailMid, [
     0.02 + secondaryLift * 0.13,
-    -0.055,
-    (0.12 + tailWave * 1.5 + tailLag * 0.58) * settle,
-  ], 5.9, safeDt)
+    -0.055 * extremitySettle,
+    (0.12 + tailWave * 1.5 + tailLag * 0.58) * extremitySettle + (1 - extremitySettle) * 0.32,
+  ], reconstruction > 0 ? 3.6 : 5.9, safeDt)
   dampRotation(bones.tailTip, [
     0.04 + secondaryLift * 0.08,
-    -0.04,
-    (0.14 + tailWave * 2.05 + tailLag * 0.36) * settle,
-  ], 4.6, safeDt)
+    -0.04 * extremitySettle,
+    (0.14 + tailWave * 2.05 + tailLag * 0.36) * extremitySettle + (1 - extremitySettle) * 0.38,
+  ], reconstruction > 0 ? 3.0 : 4.6, safeDt)
 
-  // Ribbon follow-through
+  // Ribbon follow-through — last extremity settle.
   dampRotation(bones.ribbonBase, [
     -0.075 + secondaryLift * 0.17 - snapshot.landing * 0.1,
-    0.025,
-    (-0.08 + tailLag * 0.46 + recoil * snapshot.collisionSide * 0.13) * settle,
-  ], 6.6, safeDt)
+    0.025 * extremitySettle,
+    (-0.08 + tailLag * 0.46 + recoil * snapshot.collisionSide * 0.13) * extremitySettle
+      + (1 - extremitySettle) * -0.22,
+  ], reconstruction > 0 ? 3.8 : 6.6, safeDt)
   dampRotation(bones.ribbonMid, [
     0.08 + secondaryLift * 0.14,
-    -0.035,
-    (-0.12 + tailWave * 0.92 + tailLag * 0.32) * settle,
-  ], 5.3, safeDt)
+    -0.035 * extremitySettle,
+    (-0.12 + tailWave * 0.92 + tailLag * 0.32) * extremitySettle + (1 - extremitySettle) * -0.28,
+  ], reconstruction > 0 ? 3.2 : 5.3, safeDt)
   dampRotation(bones.ribbonTip, [
     0.12 + secondaryLift * 0.1,
-    -0.035,
-    (-0.14 + tailWave * 1.35 + tailLag * 0.23) * settle,
-  ], 4.3, safeDt)
-
-  // Light breathing on chest is already authored for idle; secondary only nudges neck/head above.
-  // Mutation pulse remains a material concern in ThreadCat; head gets a tiny secondary tilt.
+    -0.035 * extremitySettle,
+    (-0.14 + tailWave * 1.35 + tailLag * 0.23) * extremitySettle + (1 - extremitySettle) * -0.34,
+  ], reconstruction > 0 ? 2.7 : 4.3, safeDt)
 
   return {
     phase: snapshot.phase,

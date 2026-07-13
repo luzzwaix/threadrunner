@@ -302,174 +302,479 @@ const LANE_RIGHT_KEYS: readonly Keyframe[] = LANE_LEFT_KEYS.map((key) => ({
   pose: mirrorPose(key.pose),
 }))
 
-// ─── Jump phases (refined in checkpoint 2; finite placeholders here) ────────
+// ─── Jump phases (gameplay jumpY / jumpV / pulses remain authoritative) ─────
 
-const JUMP_ANTICIPATION = pose({
-  pelvis: ry(0.16, 0, 0, 0.6),
-  spine: r(0.08, 0, 0),
-  chest: r(0.06, 0, 0),
-  upperArmL: r(0.2, 0, 0.1),
-  lowerArmL: r(-0.4, 0, 0),
-  pawL: r(0.12, 0, 0),
-  upperArmR: r(0.2, 0, -0.1),
-  lowerArmR: r(-0.4, 0, 0),
-  pawR: r(0.12, 0, 0),
-  thighL: r(0.35, 0, 0.04),
-  shinL: r(0.72, 0, 0),
-  footL: r(-0.2, 0, 0),
-  thighR: r(0.35, 0, -0.04),
-  shinR: r(0.72, 0, 0),
-  footR: r(-0.2, 0, 0),
-})
+/** Crouch load before takeoff — readable compression without changing jump timing. */
+const JUMP_ANTICIPATION_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: pose({
+      pelvis: ry(0.04, 0, 0, 0.69),
+      spine: r(-0.03, 0, 0),
+      chest: r(-0.04, 0, 0),
+      upperArmL: r(-0.1, 0, 0.08),
+      lowerArmL: r(-0.26, 0, 0),
+      pawL: r(0.07, 0, 0),
+      upperArmR: r(-0.1, 0, -0.08),
+      lowerArmR: r(-0.26, 0, 0),
+      pawR: r(0.07, 0, 0),
+      thighL: r(0.08, 0, 0.04),
+      shinL: r(0.14, 0, 0),
+      footL: r(-0.06, 0, 0),
+      thighR: r(0.08, 0, -0.04),
+      shinR: r(0.14, 0, 0),
+      footR: r(-0.06, 0, 0),
+    }),
+  },
+  {
+    t: 1,
+    pose: pose({
+      pelvis: ry(0.2, 0, 0, 0.575),
+      spine: r(0.12, 0, 0),
+      chest: r(0.1, 0, 0),
+      upperArmL: r(0.28, 0.04, 0.14),
+      lowerArmL: r(-0.48, 0, 0),
+      pawL: r(0.16, 0, 0.03),
+      upperArmR: r(0.28, -0.04, -0.14),
+      lowerArmR: r(-0.48, 0, 0),
+      pawR: r(0.16, 0, -0.03),
+      thighL: r(0.48, 0, 0.05),
+      shinL: r(0.92, 0, 0),
+      footL: r(-0.18, 0, 0.01),
+      thighR: r(0.48, 0, -0.05),
+      shinR: r(0.92, 0, 0),
+      footR: r(-0.18, 0, -0.01),
+    }),
+  },
+]
 
-const JUMP_RISE = pose({
-  pelvis: ry(-0.06, 0, 0, 0.72),
-  spine: r(-0.08, 0, 0),
-  chest: r(-0.1, 0, 0),
-  upperArmL: r(-0.55, 0, 0.08),
-  lowerArmL: r(-0.18, 0, 0),
-  pawL: r(-0.05, 0, 0),
-  upperArmR: r(-0.55, 0, -0.08),
-  lowerArmR: r(-0.18, 0, 0),
-  pawR: r(-0.05, 0, 0),
-  thighL: r(0.28, 0, 0.04),
-  shinL: r(0.45, 0, 0),
-  footL: r(-0.28, 0, 0),
-  thighR: r(0.22, 0, -0.04),
-  shinR: r(0.5, 0, 0),
-  footR: r(-0.28, 0, 0),
-})
+/** Forceful extension after takeoff (positive jumpV). */
+const JUMP_RISE_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: JUMP_ANTICIPATION_KEYS[1].pose,
+  },
+  {
+    t: 0.45,
+    pose: pose({
+      pelvis: ry(-0.1, 0, 0, 0.74),
+      spine: r(-0.12, 0, 0),
+      chest: r(-0.14, 0, 0),
+      upperArmL: r(-0.62, 0.02, 0.1),
+      lowerArmL: r(-0.12, 0, 0),
+      pawL: r(-0.08, 0, 0),
+      upperArmR: r(-0.62, -0.02, -0.1),
+      lowerArmR: r(-0.12, 0, 0),
+      pawR: r(-0.08, 0, 0),
+      thighL: r(0.18, 0, 0.04),
+      shinL: r(0.32, 0, 0),
+      footL: r(-0.32, 0, 0),
+      thighR: r(0.14, 0, -0.04),
+      shinR: r(0.36, 0, 0),
+      footR: r(-0.32, 0, 0),
+    }),
+  },
+  {
+    t: 1,
+    pose: pose({
+      pelvis: ry(-0.04, 0, 0, 0.72),
+      spine: r(-0.08, 0, 0),
+      chest: r(-0.09, 0, 0),
+      upperArmL: r(-0.48, 0, 0.09),
+      lowerArmL: r(-0.16, 0, 0),
+      pawL: r(-0.04, 0, 0),
+      upperArmR: r(-0.48, 0, -0.09),
+      lowerArmR: r(-0.16, 0, 0),
+      pawR: r(-0.04, 0, 0),
+      thighL: r(0.32, 0, 0.04),
+      shinL: r(0.48, 0, 0),
+      footL: r(-0.3, 0, 0),
+      thighR: r(0.28, 0, -0.04),
+      shinR: r(0.52, 0, 0),
+      footR: r(-0.3, 0, 0),
+    }),
+  },
+]
 
-const JUMP_APEX = pose({
-  pelvis: ry(0.04, 0, 0, 0.7),
-  spine: r(-0.05, 0, 0),
-  chest: r(-0.06, 0, 0),
-  upperArmL: r(-0.42, 0, 0.1),
-  lowerArmL: r(-0.12, 0, 0),
-  pawL: r(-0.08, 0, 0),
-  upperArmR: r(-0.42, 0, -0.1),
-  lowerArmR: r(-0.12, 0, 0),
-  pawR: r(-0.08, 0, 0),
-  thighL: r(0.48, 0, 0.05),
-  shinL: r(0.7, 0, 0),
-  footL: r(-0.35, 0, 0),
-  thighR: r(0.48, 0, -0.05),
-  shinR: r(0.7, 0, 0),
-  footR: r(-0.35, 0, 0),
-})
+/** Compact apex tuck near jumpV ≈ 0. */
+const JUMP_APEX_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: pose({
+      pelvis: ry(0.02, 0, 0, 0.7),
+      spine: r(-0.05, 0, 0),
+      chest: r(-0.06, 0, 0),
+      upperArmL: r(-0.4, 0, 0.1),
+      lowerArmL: r(-0.14, 0, 0),
+      pawL: r(-0.06, 0, 0),
+      upperArmR: r(-0.4, 0, -0.1),
+      lowerArmR: r(-0.14, 0, 0),
+      pawR: r(-0.06, 0, 0),
+      thighL: r(0.42, 0, 0.05),
+      shinL: r(0.62, 0, 0),
+      footL: r(-0.34, 0, 0),
+      thighR: r(0.42, 0, -0.05),
+      shinR: r(0.62, 0, 0),
+      footR: r(-0.34, 0, 0),
+    }),
+  },
+  {
+    t: 1,
+    pose: pose({
+      pelvis: ry(0.08, 0, 0, 0.68),
+      spine: r(-0.02, 0, 0),
+      chest: r(-0.03, 0, 0),
+      upperArmL: r(-0.36, 0.03, 0.12),
+      lowerArmL: r(-0.1, 0, 0),
+      pawL: r(-0.1, 0, 0.02),
+      upperArmR: r(-0.36, -0.03, -0.12),
+      lowerArmR: r(-0.1, 0, 0),
+      pawR: r(-0.1, 0, -0.02),
+      thighL: r(0.58, 0, 0.06),
+      shinL: r(0.82, 0, 0),
+      footL: r(-0.4, 0, 0.01),
+      thighR: r(0.58, 0, -0.06),
+      shinR: r(0.82, 0, 0),
+      footR: r(-0.4, 0, -0.01),
+    }),
+  },
+]
 
-const JUMP_FALL = pose({
-  pelvis: ry(-0.02, 0, 0, 0.71),
-  spine: r(-0.04, 0, 0),
-  chest: r(-0.05, 0, 0),
-  upperArmL: r(-0.3, 0, 0.08),
-  lowerArmL: r(-0.22, 0, 0),
-  pawL: r(0.02, 0, 0),
-  upperArmR: r(-0.3, 0, -0.08),
-  lowerArmR: r(-0.22, 0, 0),
-  pawR: r(0.02, 0, 0),
-  thighL: r(0.12, 0, 0.04),
-  shinL: r(0.35, 0, 0),
-  footL: r(-0.4, 0, 0),
-  thighR: r(0.12, 0, -0.04),
-  shinR: r(0.35, 0, 0),
-  footR: r(-0.4, 0, 0),
-})
+/** Pre-contact extension from negative jumpV. */
+const JUMP_FALL_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: JUMP_APEX_KEYS[1].pose,
+  },
+  {
+    t: 0.55,
+    pose: pose({
+      pelvis: ry(-0.02, 0, 0, 0.71),
+      spine: r(-0.05, 0, 0),
+      chest: r(-0.06, 0, 0),
+      upperArmL: r(-0.28, 0, 0.08),
+      lowerArmL: r(-0.24, 0, 0),
+      pawL: r(0.04, 0, 0),
+      upperArmR: r(-0.28, 0, -0.08),
+      lowerArmR: r(-0.24, 0, 0),
+      pawR: r(0.04, 0, 0),
+      thighL: r(0.08, 0, 0.04),
+      shinL: r(0.28, 0, 0),
+      footL: r(-0.45, 0, 0),
+      thighR: r(0.08, 0, -0.04),
+      shinR: r(0.28, 0, 0),
+      footR: r(-0.45, 0, 0),
+    }),
+  },
+  {
+    t: 1,
+    pose: pose({
+      pelvis: ry(0.04, 0, 0, 0.69),
+      spine: r(-0.02, 0, 0),
+      chest: r(-0.03, 0, 0),
+      upperArmL: r(-0.18, 0, 0.09),
+      lowerArmL: r(-0.28, 0, 0),
+      pawL: r(0.08, 0, 0),
+      upperArmR: r(-0.18, 0, -0.09),
+      lowerArmR: r(-0.28, 0, 0),
+      pawR: r(0.08, 0, 0),
+      thighL: r(0.02, 0, 0.04),
+      shinL: r(0.18, 0, 0),
+      footL: r(-0.48, 0, 0),
+      thighR: r(0.02, 0, -0.04),
+      shinR: r(0.18, 0, 0),
+      footR: r(-0.48, 0, 0),
+    }),
+  },
+]
 
-const JUMP_LAND = pose({
-  pelvis: ry(0.18, 0, 0, 0.58),
-  spine: r(0.1, 0, 0),
-  chest: r(0.08, 0, 0),
-  upperArmL: r(0.15, 0, 0.12),
-  lowerArmL: r(-0.45, 0, 0),
-  pawL: r(0.14, 0, 0),
-  upperArmR: r(0.15, 0, -0.12),
-  lowerArmR: r(-0.45, 0, 0),
-  pawR: r(0.14, 0, 0),
-  thighL: r(0.4, 0, 0.04),
-  shinL: r(0.85, 0, 0),
-  footL: r(-0.15, 0, 0),
-  thighR: r(0.4, 0, -0.04),
-  shinR: r(0.85, 0, 0),
-  footR: r(-0.15, 0, 0),
-})
+/** Landing compression → short recovery toward run. */
+const JUMP_LAND_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: pose({
+      pelvis: ry(0.22, 0, 0, 0.55),
+      spine: r(0.14, 0, 0),
+      chest: r(0.12, 0, 0),
+      upperArmL: r(0.22, 0.04, 0.14),
+      lowerArmL: r(-0.5, 0, 0),
+      pawL: r(0.16, 0, 0.02),
+      upperArmR: r(0.22, -0.04, -0.14),
+      lowerArmR: r(-0.5, 0, 0),
+      pawR: r(0.16, 0, -0.02),
+      thighL: r(0.5, 0, 0.05),
+      shinL: r(0.98, 0, 0),
+      footL: r(-0.12, 0, 0.01),
+      thighR: r(0.5, 0, -0.05),
+      shinR: r(0.98, 0, 0),
+      footR: r(-0.12, 0, -0.01),
+    }),
+  },
+  {
+    t: 0.55,
+    pose: pose({
+      pelvis: ry(0.1, 0.02, -0.02, 0.63),
+      spine: r(0.02, -0.02, 0.01),
+      chest: r(0.0, 0.03, -0.01),
+      upperArmL: r(0.05, 0, 0.1),
+      lowerArmL: r(-0.34, 0, 0),
+      pawL: r(0.1, 0, 0),
+      upperArmR: r(-0.15, 0, -0.1),
+      lowerArmR: r(-0.28, 0, 0),
+      pawR: r(0.08, 0, 0),
+      thighL: r(0.18, 0, 0.04),
+      shinL: r(0.4, 0, 0),
+      footL: r(-0.1, 0, 0),
+      thighR: r(-0.12, 0, -0.04),
+      shinR: r(0.55, 0, 0),
+      footR: r(-0.18, 0, 0),
+    }),
+  },
+  {
+    t: 1,
+    pose: RUN_LEFT_CONTACT,
+  },
+]
 
 // ─── Hit / balance / death / reconstruction ─────────────────────────────────
 
-function hitPose(side: 1 | -1): PoseMap {
+function hitPoseKeys(side: 1 | -1): readonly Keyframe[] {
   const s = side
-  return pose({
-    pelvis: ry(0.08, -0.06 * s, -0.22 * s, 0.66),
-    spine: r(0.05, -0.04 * s, -0.14 * s),
-    chest: r(0.1, -0.08 * s, -0.2 * s),
-    upperArmL: r(-0.2 - 0.25 * s, 0, 0.15 + 0.2 * Math.max(0, -s)),
-    lowerArmL: r(-0.3, 0, 0.08),
-    pawL: r(0.1, 0, 0),
-    upperArmR: r(-0.2 + 0.25 * s, 0, -0.15 - 0.2 * Math.max(0, s)),
-    lowerArmR: r(-0.3, 0, -0.08),
-    pawR: r(0.1, 0, 0),
-    thighL: r(0.2, 0, 0.06 + 0.08 * s),
-    shinL: r(0.35, 0, 0.04 * s),
-    footL: r(-0.1, 0, 0.03 * s),
-    thighR: r(0.2, 0, -0.06 + 0.08 * s),
-    shinR: r(0.35, 0, -0.04 * s),
-    footR: r(-0.1, 0, -0.03 * s),
-  })
+  return [
+    {
+      t: 0,
+      pose: pose({
+        pelvis: ry(0.04, 0, 0, 0.69),
+        spine: r(-0.03, 0, 0),
+        chest: r(-0.04, 0, 0),
+        upperArmL: r(-0.12, 0, 0.08),
+        lowerArmL: r(-0.26, 0, 0),
+        pawL: r(0.07, 0, 0),
+        upperArmR: r(-0.12, 0, -0.08),
+        lowerArmR: r(-0.26, 0, 0),
+        pawR: r(0.07, 0, 0),
+        thighL: r(0.08, 0, 0.04),
+        shinL: r(0.14, 0, 0),
+        footL: r(-0.06, 0, 0),
+        thighR: r(0.08, 0, -0.04),
+        shinR: r(0.14, 0, 0),
+        footR: r(-0.06, 0, 0),
+      }),
+    },
+    {
+      // directional recoil peak
+      t: 0.4,
+      pose: pose({
+        pelvis: ry(0.1, -0.08 * s, -0.28 * s, 0.64),
+        spine: r(0.08, -0.06 * s, -0.18 * s),
+        chest: r(0.14, -0.1 * s, -0.26 * s),
+        upperArmL: r(-0.15 - 0.35 * s, 0.05 * s, 0.18 + 0.28 * Math.max(0, -s)),
+        lowerArmL: r(-0.28, 0, 0.1),
+        pawL: r(0.12, 0, 0.04),
+        upperArmR: r(-0.15 + 0.35 * s, -0.05 * s, -0.18 - 0.28 * Math.max(0, s)),
+        lowerArmR: r(-0.28, 0, -0.1),
+        pawR: r(0.12, 0, -0.04),
+        thighL: r(0.28, 0, 0.08 + 0.1 * s),
+        shinL: r(0.42, 0, 0.05 * s),
+        footL: r(-0.12, 0, 0.04 * s),
+        thighR: r(0.28, 0, -0.08 + 0.1 * s),
+        shinR: r(0.42, 0, -0.05 * s),
+        footR: r(-0.12, 0, -0.04 * s),
+      }),
+    },
+    {
+      t: 1,
+      pose: pose({
+        pelvis: ry(0.12, -0.04 * s, -0.16 * s, 0.62),
+        spine: r(0.1, -0.03 * s, -0.1 * s),
+        chest: r(0.16, -0.05 * s, -0.14 * s),
+        upperArmL: r(-0.35 - 0.15 * s, 0.04 * s, 0.22),
+        lowerArmL: r(-0.22, 0, 0.08),
+        pawL: r(0.08, 0, 0.03),
+        upperArmR: r(-0.35 + 0.15 * s, -0.04 * s, -0.22),
+        lowerArmR: r(-0.22, 0, -0.08),
+        pawR: r(0.08, 0, -0.03),
+        thighL: r(0.35, 0, 0.1 + 0.06 * s),
+        shinL: r(0.55, 0, 0.04 * s),
+        footL: r(-0.1, 0, 0.03 * s),
+        thighR: r(0.3, 0, -0.1 + 0.06 * s),
+        shinR: r(0.5, 0, -0.04 * s),
+        footR: r(-0.1, 0, -0.03 * s),
+      }),
+    },
+  ]
 }
 
-const BALANCE_LOSS = pose({
-  pelvis: ry(0.14, 0.04, 0.06, 0.62),
-  spine: r(0.12, 0.03, 0.04),
-  chest: r(0.22, 0.05, 0.05),
-  upperArmL: r(-0.55, 0.1, 0.35),
-  lowerArmL: r(-0.2, 0, 0.1),
-  pawL: r(0.05, 0, 0.05),
-  upperArmR: r(-0.5, -0.1, -0.35),
-  lowerArmR: r(-0.2, 0, -0.1),
-  pawR: r(0.05, 0, -0.05),
-  thighL: r(0.45, 0, 0.12),
-  shinL: r(0.7, 0, 0.06),
-  footL: r(-0.12, 0, 0.04),
-  thighR: r(0.35, 0, -0.14),
-  shinR: r(0.65, 0, -0.05),
-  footR: r(-0.12, 0, -0.04),
-})
+const HIT_LEFT_KEYS = hitPoseKeys(-1)
+const HIT_RIGHT_KEYS = hitPoseKeys(1)
 
-const DEATH_COLLAPSE = pose({
-  pelvis: ry(0.32, 0.08, 0.12, 0.52),
-  spine: r(0.35, 0.06, 0.08),
-  chest: r(0.55, 0.1, 0.12),
-  upperArmL: r(-0.7, 0.15, 0.55),
-  lowerArmL: r(-0.15, 0, 0.12),
-  pawL: r(0.08, 0, 0.06),
-  upperArmR: r(-0.65, -0.12, -0.55),
-  lowerArmR: r(-0.15, 0, -0.12),
-  pawR: r(0.08, 0, -0.06),
-  thighL: r(0.55, 0, 0.18),
-  shinL: r(0.95, 0, 0.08),
-  footL: r(-0.08, 0, 0.05),
-  thighR: r(0.5, 0, -0.2),
-  shinR: r(0.9, 0, -0.08),
-  footR: r(-0.08, 0, -0.05),
-})
+/** Brief attempt to regain balance before weight fully drops. */
+const BALANCE_LOSS_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: HIT_RIGHT_KEYS[2].pose,
+  },
+  {
+    t: 0.35,
+    pose: pose({
+      pelvis: ry(0.08, 0.06, 0.1, 0.64),
+      spine: r(0.04, 0.05, 0.06),
+      chest: r(0.08, 0.04, 0.05),
+      upperArmL: r(-0.7, 0.12, 0.42),
+      lowerArmL: r(-0.16, 0, 0.12),
+      pawL: r(0.04, 0, 0.06),
+      upperArmR: r(-0.62, -0.1, -0.4),
+      lowerArmR: r(-0.16, 0, -0.12),
+      pawR: r(0.04, 0, -0.06),
+      thighL: r(0.32, 0, 0.1),
+      shinL: r(0.5, 0, 0.04),
+      footL: r(-0.14, 0, 0.03),
+      thighR: r(0.22, 0, -0.12),
+      shinR: r(0.45, 0, -0.04),
+      footR: r(-0.14, 0, -0.03),
+    }),
+  },
+  {
+    t: 1,
+    pose: pose({
+      pelvis: ry(0.18, 0.05, 0.08, 0.58),
+      spine: r(0.16, 0.04, 0.05),
+      chest: r(0.28, 0.06, 0.07),
+      upperArmL: r(-0.52, 0.1, 0.38),
+      lowerArmL: r(-0.18, 0, 0.1),
+      pawL: r(0.06, 0, 0.05),
+      upperArmR: r(-0.48, -0.1, -0.38),
+      lowerArmR: r(-0.18, 0, -0.1),
+      pawR: r(0.06, 0, -0.05),
+      thighL: r(0.5, 0, 0.14),
+      shinL: r(0.78, 0, 0.07),
+      footL: r(-0.1, 0, 0.04),
+      thighR: r(0.42, 0, -0.16),
+      shinR: r(0.72, 0, -0.06),
+      footR: r(-0.1, 0, -0.04),
+    }),
+  },
+]
 
-const RECONSTRUCTION_POSE = pose({
-  pelvis: ry(0.04, 0, 0, 0.7),
-  spine: r(-0.02, 0, 0),
-  chest: r(-0.03, 0, 0),
-  upperArmL: r(-0.1, 0, 0.09),
-  lowerArmL: r(-0.24, 0, 0),
-  pawL: r(0.06, 0, 0),
-  upperArmR: r(-0.1, 0, -0.09),
-  lowerArmR: r(-0.24, 0, 0),
-  pawR: r(0.06, 0, 0),
-  thighL: r(0.05, 0, 0.03),
-  shinL: r(0.1, 0, 0),
-  footL: r(-0.05, 0, 0),
-  thighR: r(0.05, 0, -0.03),
-  shinR: r(0.1, 0, 0),
-  footR: r(-0.05, 0, 0),
-})
+/** Knees + pelvis collapse into fracture-compatible terminal pose. */
+const DEATH_COLLAPSE_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: BALANCE_LOSS_KEYS[2].pose,
+  },
+  {
+    t: 0.45,
+    pose: pose({
+      pelvis: ry(0.28, 0.08, 0.12, 0.54),
+      spine: r(0.3, 0.06, 0.08),
+      chest: r(0.45, 0.1, 0.1),
+      upperArmL: r(-0.68, 0.14, 0.5),
+      lowerArmL: r(-0.14, 0, 0.12),
+      pawL: r(0.08, 0, 0.06),
+      upperArmR: r(-0.62, -0.12, -0.5),
+      lowerArmR: r(-0.14, 0, -0.12),
+      pawR: r(0.08, 0, -0.06),
+      thighL: r(0.58, 0, 0.16),
+      shinL: r(0.92, 0, 0.08),
+      footL: r(-0.08, 0, 0.05),
+      thighR: r(0.52, 0, -0.18),
+      shinR: r(0.88, 0, -0.07),
+      footR: r(-0.08, 0, -0.05),
+    }),
+  },
+  {
+    t: 1,
+    pose: pose({
+      pelvis: ry(0.36, 0.1, 0.14, 0.5),
+      spine: r(0.4, 0.08, 0.1),
+      chest: r(0.58, 0.12, 0.14),
+      upperArmL: r(-0.72, 0.16, 0.58),
+      lowerArmL: r(-0.12, 0, 0.14),
+      pawL: r(0.1, 0, 0.07),
+      upperArmR: r(-0.68, -0.14, -0.58),
+      lowerArmR: r(-0.12, 0, -0.14),
+      pawR: r(0.1, 0, -0.07),
+      thighL: r(0.62, 0, 0.2),
+      shinL: r(1.02, 0, 0.1),
+      footL: r(-0.06, 0, 0.06),
+      thighR: r(0.56, 0, -0.22),
+      shinR: r(0.96, 0, -0.09),
+      footR: r(-0.06, 0, -0.06),
+    }),
+  },
+]
+
+/**
+ * Reconstruction lock-in: major body upright first. Head/ears/tail/ribbon settle
+ * through secondary procedural overlays in animations.ts — no root translation.
+ */
+const RECONSTRUCTION_KEYS: readonly Keyframe[] = [
+  {
+    t: 0,
+    pose: DEATH_COLLAPSE_KEYS[2].pose,
+  },
+  {
+    // torso / pelvis upright while limbs still recovering
+    t: 0.4,
+    pose: pose({
+      pelvis: ry(0.12, 0.04, 0.04, 0.64),
+      spine: r(0.08, 0.03, 0.03),
+      chest: r(0.12, 0.04, 0.04),
+      upperArmL: r(-0.35, 0.06, 0.28),
+      lowerArmL: r(-0.2, 0, 0.06),
+      pawL: r(0.08, 0, 0.03),
+      upperArmR: r(-0.35, -0.06, -0.28),
+      lowerArmR: r(-0.2, 0, -0.06),
+      pawR: r(0.08, 0, -0.03),
+      thighL: r(0.28, 0, 0.08),
+      shinL: r(0.45, 0, 0.04),
+      footL: r(-0.08, 0, 0.02),
+      thighR: r(0.28, 0, -0.08),
+      shinR: r(0.45, 0, -0.04),
+      footR: r(-0.08, 0, -0.02),
+    }),
+  },
+  {
+    t: 0.75,
+    pose: pose({
+      pelvis: ry(0.05, 0.01, 0.01, 0.69),
+      spine: r(-0.01, 0.01, 0),
+      chest: r(0.0, 0.01, 0),
+      upperArmL: r(-0.14, 0.02, 0.12),
+      lowerArmL: r(-0.24, 0, 0),
+      pawL: r(0.07, 0, 0),
+      upperArmR: r(-0.14, -0.02, -0.12),
+      lowerArmR: r(-0.24, 0, 0),
+      pawR: r(0.07, 0, 0),
+      thighL: r(0.1, 0, 0.04),
+      shinL: r(0.16, 0, 0),
+      footL: r(-0.06, 0, 0),
+      thighR: r(0.1, 0, -0.04),
+      shinR: r(0.16, 0, 0),
+      footR: r(-0.06, 0, 0),
+    }),
+  },
+  {
+    t: 1,
+    pose: pose({
+      pelvis: ry(0.03, 0, 0, 0.7),
+      spine: r(-0.025, 0, 0),
+      chest: r(-0.035, 0, 0),
+      upperArmL: r(-0.1, 0, 0.09),
+      lowerArmL: r(-0.24, 0, 0),
+      pawL: r(0.06, 0, 0),
+      upperArmR: r(-0.1, 0, -0.09),
+      lowerArmR: r(-0.24, 0, 0),
+      pawR: r(0.06, 0, 0),
+      thighL: r(0.05, 0, 0.03),
+      shinL: r(0.1, 0, 0),
+      footL: r(-0.05, 0, 0),
+      thighR: r(0.05, 0, -0.03),
+      shinR: r(0.1, 0, 0),
+      footR: r(-0.05, 0, 0),
+    }),
+  },
+]
 
 // ─── Sampling utilities ─────────────────────────────────────────────────────
 
@@ -537,25 +842,29 @@ export function sampleAnimationPose(id: AnimationStateId, normalized: number, co
     case 'laneRight':
       return sampleKeyframes(LANE_RIGHT_KEYS, u)
     case 'jumpAnticipation':
-      return JUMP_ANTICIPATION
+      return sampleKeyframes(JUMP_ANTICIPATION_KEYS, u)
     case 'jumpRise':
-      return blendPoses(JUMP_ANTICIPATION, JUMP_RISE, Math.min(1, u * 1.4))
+      return sampleKeyframes(JUMP_RISE_KEYS, u)
     case 'jumpApex':
-      return JUMP_APEX
+      return sampleKeyframes(JUMP_APEX_KEYS, u)
     case 'jumpFall':
-      return blendPoses(JUMP_APEX, JUMP_FALL, u)
+      return sampleKeyframes(JUMP_FALL_KEYS, u)
     case 'jumpLand':
-      return blendPoses(JUMP_LAND, RUN_LEFT_CONTACT, u * 0.35)
+      return sampleKeyframes(JUMP_LAND_KEYS, u)
     case 'hitLeft':
-      return hitPose(-1)
+      return sampleKeyframes(HIT_LEFT_KEYS, u)
     case 'hitRight':
-      return hitPose(1)
-    case 'balanceLoss':
-      return blendPoses(hitPose(collisionSide >= 0 ? 1 : -1), BALANCE_LOSS, Math.min(1, u * 1.2))
-    case 'death':
-      return blendPoses(BALANCE_LOSS, DEATH_COLLAPSE, u)
+      return sampleKeyframes(HIT_RIGHT_KEYS, u)
+    case 'balanceLoss': {
+      const base = sampleKeyframes(BALANCE_LOSS_KEYS, u)
+      return collisionSide < 0 ? mirrorPose(base) : base
+    }
+    case 'death': {
+      const base = sampleKeyframes(DEATH_COLLAPSE_KEYS, u)
+      return collisionSide < 0 ? mirrorPose(base) : base
+    }
     case 'reconstruction':
-      return blendPoses(DEATH_COLLAPSE, RECONSTRUCTION_POSE, Math.min(1, 0.35 + u * 0.65))
+      return sampleKeyframes(RECONSTRUCTION_KEYS, u)
     default:
       return IDLE_POSE
   }
@@ -637,10 +946,12 @@ export function resolveAnimationState(
     normalized = THREE.MathUtils.clamp(1 - model.restartPulse, 0, 1)
     time = normalized * duration
   } else if (!showcase && (airborne || anticipation > 0.04 || landing > 0.04)) {
+    // Jump phases are derived only from existing model fields — never drive physics.
     if (landing > 0.04 && grounded) {
       id = 'jumpLand'
       duration = 0.18
-      normalized = 1 - landing
+      // landingPulse starts at 0.18 and decays; map high pulse → early compression.
+      normalized = THREE.MathUtils.clamp(1 - model.landingPulse / 0.18, 0, 1)
       time = normalized * duration
     } else if (anticipation > 0.04 && grounded && model.jumpY <= 0.001) {
       id = 'jumpAnticipation'
@@ -648,18 +959,23 @@ export function resolveAnimationState(
       normalized = anticipation
       time = normalized * duration
     } else if (airborne) {
-      if (model.jumpV > 1.2) {
+      if (model.jumpV > 1.15) {
         id = 'jumpRise'
         duration = 0.28
-        normalized = THREE.MathUtils.clamp(1 - model.jumpV / 8.45, 0, 1)
-      } else if (model.jumpV < -1.2) {
+        // High positive jumpV → early rise; as velocity drops, approach apex pose.
+        normalized = THREE.MathUtils.clamp(1 - (model.jumpV - 1.15) / (8.45 - 1.15), 0, 1)
+      } else if (model.jumpV < -1.15) {
         id = 'jumpFall'
         duration = 0.28
-        normalized = THREE.MathUtils.clamp((-model.jumpV) / 8, 0, 1)
+        // More negative jumpV and lower jumpY deepen pre-contact extension.
+        const speedFall = THREE.MathUtils.clamp((-model.jumpV - 1.15) / 6.5, 0, 1)
+        const heightFall = 1 - THREE.MathUtils.smoothstep(model.jumpY, 0.05, 0.85)
+        normalized = THREE.MathUtils.clamp(speedFall * 0.55 + heightFall * 0.45, 0, 1)
       } else {
         id = 'jumpApex'
         duration = 0.12
-        normalized = 1 - THREE.MathUtils.clamp(Math.abs(model.jumpV) / 1.2, 0, 1)
+        // Near zero vertical velocity — tuck deepest at jumpV ≈ 0.
+        normalized = 1 - THREE.MathUtils.clamp(Math.abs(model.jumpV) / 1.15, 0, 1)
       }
       time = normalized * duration
     } else {
