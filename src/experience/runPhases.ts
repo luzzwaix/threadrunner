@@ -74,48 +74,52 @@ const PHASE_MUSIC: Record<RunPhaseId, RunMusicLayer> = {
 }
 
 /**
- * Authored targets produce roughly 42 seconds of running before the boss at
- * the existing 12.8-18.8 unit speed curve. Small seeded offsets keep each
- * daily route distinct without making phase timing unpredictable.
+ * Authored targets produce roughly 45 seconds of running before the boss at
+ * the existing 12.8-18.8 unit speed curve (~15s Calm / ~16s Pressure / ~15s
+ * Collapse). Boss duration stays authored separately (~17s). Full success
+ * lands near 60–65 seconds. Small seeded offsets keep daily routes distinct.
  */
 const DEFAULT_OPTIONS: Required<RunPhaseOptions> = {
-  calmEndDistance: 190,
-  pressureEndDistance: 405,
-  bossStartDistance: 640,
-  boundaryJitter: 12,
-  transitionDistance: 24,
+  calmEndDistance: 205,
+  pressureEndDistance: 440,
+  bossStartDistance: 700,
+  boundaryJitter: 10,
+  transitionDistance: 22,
 }
 
 export const PHASE_VISUAL_PROFILES: Readonly<Record<RunPhaseId, RunPhaseVisualProfile>> = {
+  // Calm: stable structure, negative space, player silhouette wins.
   calm: {
-    environmentDensity: 0.24,
-    threadActivity: 0.18,
+    environmentDensity: 0.16,
+    threadActivity: 0.1,
     architectureInstability: 0,
-    lightingReactivity: 0.14,
-    speedFeedback: 0.12,
+    lightingReactivity: 0.08,
+    speedFeedback: 0.08,
     cameraFovOffset: 0,
     bossPresence: 0,
     music: { ambient: 1, pressure: 0, collapse: 0 },
   },
+  // Pressure: directional motion + controlled density, not more purple.
   pressure: {
-    environmentDensity: 0.58,
-    threadActivity: 0.64,
-    architectureInstability: 0.18,
-    lightingReactivity: 0.56,
-    speedFeedback: 0.54,
-    cameraFovOffset: 1.35,
-    bossPresence: 0.08,
-    music: { ambient: 0.78, pressure: 0.82, collapse: 0 },
+    environmentDensity: 0.52,
+    threadActivity: 0.7,
+    architectureInstability: 0.22,
+    lightingReactivity: 0.62,
+    speedFeedback: 0.58,
+    cameraFovOffset: 1.1,
+    bossPresence: 0.06,
+    music: { ambient: 0.72, pressure: 0.88, collapse: 0 },
   },
+  // Collapse: structural failure, fractured spacing, readable safe path.
   collapse: {
-    environmentDensity: 0.82,
-    threadActivity: 0.92,
-    architectureInstability: 0.78,
-    lightingReactivity: 0.9,
-    speedFeedback: 1,
-    cameraFovOffset: 2.6,
+    environmentDensity: 0.74,
+    threadActivity: 0.86,
+    architectureInstability: 0.88,
+    lightingReactivity: 0.84,
+    speedFeedback: 0.95,
+    cameraFovOffset: 2.0,
     bossPresence: 1,
-    music: { ambient: 0.5, pressure: 0.72, collapse: 1 },
+    music: { ambient: 0.42, pressure: 0.68, collapse: 1 },
   },
 }
 

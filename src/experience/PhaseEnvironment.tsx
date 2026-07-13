@@ -11,13 +11,19 @@ const LANE_ACCENT_COUNT = 24
 const BOSS_FRAGMENT_COUNT = 10
 const TUNNEL_SPAN = 126
 
-const CALM_RIB = new THREE.Color('#202950')
-const PRESSURE_RIB = new THREE.Color('#422348')
-const COLLAPSE_RIB = new THREE.Color('#38235c')
-const CALM_THREAD = new THREE.Color('#55dced')
-const PRESSURE_THREAD = new THREE.Color('#ff4f82')
-const COLLAPSE_THREAD = new THREE.Color('#a86cff')
-const COLLAPSE_CRACK = new THREE.Color('#ff516f')
+// Phase color language is structural, not "more purple":
+// Calm = cool stable blue, Pressure = warm directional magenta motion,
+// Collapse = broken crimson/violet structural failure.
+const CALM_RIB = new THREE.Color('#1a2748')
+const PRESSURE_RIB = new THREE.Color('#3a2240')
+const COLLAPSE_RIB = new THREE.Color('#2a1834')
+const CALM_THREAD = new THREE.Color('#4ad4e8')
+const PRESSURE_THREAD = new THREE.Color('#ff5a78')
+const COLLAPSE_THREAD = new THREE.Color('#c46bff')
+const COLLAPSE_CRACK = new THREE.Color('#ff3f62')
+const CALM_LANE = new THREE.Color('#5fe8f4')
+const PRESSURE_LANE = new THREE.Color('#ff9a6a')
+const COLLAPSE_LANE = new THREE.Color('#ff6b8a')
 
 export interface PhaseEnvironmentProps {
   readonly snapshot: RunPhaseSnapshot
@@ -83,95 +89,115 @@ export function PhaseEnvironment({ snapshot, distance }: PhaseEnvironmentProps) 
     const density = clamp01(visual.environmentDensity)
     const pressureMix = clamp01(visual.lightingReactivity * 1.18)
     const collapseMix = clamp01((instability - 0.16) / 0.62)
-    const ribThickness = 0.12 + density * 0.095
-
+    // Rib spacing: Calm even rhythm; Pressure tightens; Collapse breaks cadence.
+    const ribSpacing = 9.6 - density * 1.4 - collapseMix * 1.1
     for (let index = 0; index < RIB_COUNT; index += 1) {
-      const z = wrappedZ(index, 9, distance)
+      const z = wrappedZ(index, ribSpacing, distance)
       const alternate = index % 2 === 0 ? -1 : 1
       const seededLean = Math.sin(index * 2.17 + 0.6) * 0.12
-      const lean = instability * (alternate * 0.17 + seededLean)
-      const fracture = collapseMix * (0.08 + (index % 4) * 0.025)
-      const gap = collapseMix * (0.08 + (index % 3) * 0.055)
-      const fall = collapseMix * ((index * 5) % 4) * 0.055
+      // Pressure leans forward-directionally; Collapse shears and drops.
+      const lean = instability * (alternate * (0.12 + pressureMix * 0.08) + seededLean)
+        + pressureMix * alternate * 0.04
+      const fracture = collapseMix * (0.12 + (index % 4) * 0.04)
+      const gap = collapseMix * (0.12 + (index % 3) * 0.08)
+      const fall = collapseMix * ((index * 5) % 4) * 0.09
       const base = index * RIB_PARTS
+      const calmThickness = 0.1 + density * 0.06
 
       setInstance(ribMesh, base, dummy,
-        [-5.05 + lean * 0.8, 3.38 - fall, z],
-        [0, 0, -0.2 + lean],
-        [ribThickness, 7.55, 0.28])
+        [-5.05 + lean * 0.9, 3.38 - fall, z],
+        [0, 0, -0.18 + lean],
+        [calmThickness + collapseMix * 0.04, 7.55, 0.24 + collapseMix * 0.08])
       setInstance(ribMesh, base + 1, dummy,
-        [5.05 + lean * 0.55, 3.38 + fall * 0.45, z],
-        [0, 0, 0.2 + lean * 0.72],
-        [ribThickness, 7.55, 0.28])
+        [5.05 + lean * 0.6, 3.38 + fall * 0.5, z],
+        [0, 0, 0.18 + lean * 0.75],
+        [calmThickness + collapseMix * 0.04, 7.55, 0.24 + collapseMix * 0.08])
       setInstance(ribMesh, base + 2, dummy,
         [-2.28 - gap, 6.96 - fall, z],
-        [0, 0, -fracture + lean * 0.35],
-        [4.45, ribThickness, 0.28])
+        [0, 0, -fracture + lean * 0.4],
+        [4.45 - gap * 0.5, calmThickness + collapseMix * 0.05, 0.24 + collapseMix * 0.08])
       setInstance(ribMesh, base + 3, dummy,
         [2.28 + gap, 6.96 + fall * 0.55, z],
-        [0, 0, fracture + lean * 0.24],
-        [4.45, ribThickness, 0.28])
+        [0, 0, fracture + lean * 0.28],
+        [4.45 - gap * 0.5, calmThickness + collapseMix * 0.05, 0.24 + collapseMix * 0.08])
     }
     ribMesh.instanceMatrix.needsUpdate = true
 
-    const activeThreads = Math.round(5 + density * (THREAD_COUNT - 5))
+    // Threads: sparse in Calm, streaming in Pressure, chaotic scraps in Collapse.
+    const activeThreads = Math.round(3 + density * (THREAD_COUNT - 3))
     for (let index = 0; index < THREAD_COUNT; index += 1) {
       const active = index < activeThreads ? 1 : 0.001
       const side = index % 2 === 0 ? -1 : 1
       const block = index % 5 === 0
-      const motion = Math.sin(distance * 0.035 * (0.5 + activity) + index * 1.73)
-      const z = wrappedZ(index, 4.55, distance * (1 + activity * 0.08), 3)
-      const x = side * (4.42 + (index % 4) * 0.25 + motion * activity * 0.16)
-      const y = 1.05 + (index % 6) * 0.87 + motion * activity * 0.14
+      const motion = Math.sin(distance * (0.028 + activity * 0.04) + index * 1.73)
+      const rush = pressureMix * 0.22 + collapseMix * 0.12
+      const z = wrappedZ(index, 4.8 - activity * 0.5, distance * (1 + activity * 0.1), 3)
+      const x = side * (4.5 + (index % 4) * 0.22 + motion * activity * 0.2 + collapseMix * side * 0.12)
+      const y = 1.1 + (index % 6) * 0.85 + motion * activity * 0.18 + collapseMix * ((index % 3) - 1) * 0.2
       setInstance(threadMesh, index, dummy,
         [x, y, z],
-        [0, side * (-0.2 - activity * 0.08), side * (0.025 + motion * activity * 0.05)],
-        [active * (block ? 1.55 : 0.86 + (index % 3) * 0.24), active * (block ? 0.33 : 0.045), active * 0.11])
+        [collapseMix * 0.15, side * (-0.18 - activity * 0.1), side * (0.02 + motion * activity * 0.06)],
+        [
+          active * (block ? 1.4 + rush * 0.3 : 0.78 + (index % 3) * 0.2 + rush * 0.15),
+          active * (block ? 0.28 : 0.038 + collapseMix * 0.02),
+          active * (0.1 + rush * 0.04),
+        ])
     }
     threadMesh.instanceMatrix.needsUpdate = true
 
-    const fractureStrength = clamp01((instability - 0.12) / 0.66)
+    const fractureStrength = clamp01((instability - 0.1) / 0.7)
     for (let index = 0; index < FRACTURE_COUNT; index += 1) {
       const active = index < Math.round(FRACTURE_COUNT * fractureStrength) ? fractureStrength : 0.001
       const side = index % 2 === 0 ? -1 : 1
-      const z = wrappedZ(index, 5.15, distance * 1.035, 4)
-      const x = side * (3.12 + (index % 3) * 0.34)
-      const slant = side * (0.48 + (index % 4) * 0.13)
+      const z = wrappedZ(index, 4.8 - collapseMix * 0.6, distance * 1.04, 4)
+      const x = side * (2.9 + (index % 3) * 0.38 + collapseMix * 0.15)
+      const slant = side * (0.55 + (index % 4) * 0.16 + collapseMix * 0.2)
       setInstance(fractureMesh, index, dummy,
-        [x, 0.035, z],
-        [0, slant, 0],
-        [active * (0.62 + (index % 4) * 0.17), active * 0.025, active * 0.08])
+        [x, 0.035 + collapseMix * 0.02, z],
+        [0, slant, collapseMix * side * 0.08],
+        [active * (0.72 + (index % 4) * 0.2), active * (0.028 + collapseMix * 0.02), active * (0.09 + collapseMix * 0.04)])
     }
     fractureMesh.instanceMatrix.needsUpdate = true
 
     for (let index = 0; index < LANE_ACCENT_COUNT; index += 1) {
       const divider = index % 2 === 0 ? -1.125 : 1.125
       const segment = Math.floor(index / 2)
-      const z = wrappedZ(segment, 5.25, distance, 5.5)
+      const z = wrappedZ(segment, 5.4 - visual.speedFeedback * 0.4, distance, 5.5)
+      // Collapse breaks lane markers; Pressure elongates them for speed read.
+      const breakScale = collapseMix > 0.4 && index % 3 === 0 ? 0.35 : 1
       setInstance(laneMesh, index, dummy,
-        [divider, 0.062, z],
-        [0, 0, 0],
-        [0.032, 0.018, 1.55 + visual.speedFeedback * 0.38])
+        [divider + collapseMix * Math.sin(index * 1.7) * 0.08, 0.062, z],
+        [0, collapseMix * 0.12 * (index % 2 ? 1 : -1), 0],
+        [0.03 + pressureMix * 0.012, 0.016, (1.4 + visual.speedFeedback * 0.5) * breakScale])
     }
     laneMesh.instanceMatrix.needsUpdate = true
 
     if (ribMaterial.current) {
       ribMaterial.current.color.copy(CALM_RIB).lerp(PRESSURE_RIB, pressureMix).lerp(COLLAPSE_RIB, collapseMix)
-      ribMaterial.current.emissive.copy(CALM_RIB).lerp(COLLAPSE_RIB, collapseMix)
-      ribMaterial.current.emissiveIntensity = 0.14 + visual.lightingReactivity * 0.42
+      ribMaterial.current.emissive.copy(CALM_RIB).lerp(PRESSURE_RIB, pressureMix * 0.5).lerp(COLLAPSE_RIB, collapseMix)
+      ribMaterial.current.emissiveIntensity = 0.1 + visual.lightingReactivity * 0.36
     }
     if (threadMaterial.current) {
       threadMaterial.current.color.copy(CALM_THREAD).lerp(PRESSURE_THREAD, pressureMix).lerp(COLLAPSE_THREAD, collapseMix)
-      threadMaterial.current.opacity = 0.38 + activity * 0.34
+      threadMaterial.current.opacity = 0.28 + activity * 0.32 + collapseMix * 0.12
     }
     if (fractureMaterial.current) {
-      fractureMaterial.current.color.copy(COLLAPSE_CRACK).lerp(COLLAPSE_THREAD, collapseMix * 0.55)
-      fractureMaterial.current.opacity = fractureStrength * 0.72
+      fractureMaterial.current.color.copy(COLLAPSE_CRACK)
+      fractureMaterial.current.opacity = fractureStrength * 0.82
     }
-    if (laneMaterial.current) laneMaterial.current.opacity = 0.18 + visual.speedFeedback * 0.2
+    if (laneMaterial.current) {
+      laneMaterial.current.color.copy(CALM_LANE).lerp(PRESSURE_LANE, pressureMix).lerp(COLLAPSE_LANE, collapseMix)
+      laneMaterial.current.opacity = 0.14 + visual.speedFeedback * 0.18 + collapseMix * 0.08
+    }
     if (phaseLight.current) {
-      phaseLight.current.color.copy(CALM_THREAD).lerp(PRESSURE_THREAD, pressureMix).lerp(COLLAPSE_THREAD, collapseMix)
-      phaseLight.current.intensity = 0.35 + visual.lightingReactivity * 2.2
+      // Calm: cool overhead; Pressure: warmer side bias; Collapse: harsh lower contrast.
+      phaseLight.current.color.copy(CALM_THREAD).lerp(PRESSURE_THREAD, pressureMix).lerp(COLLAPSE_CRACK, collapseMix)
+      phaseLight.current.intensity = 0.28 + visual.lightingReactivity * 1.8
+      phaseLight.current.position.set(
+        pressureMix * 2.2 - collapseMix * 1.4,
+        4.8 - collapseMix * 1.2,
+        -22 + pressureMix * 4,
+      )
     }
 
     const bossPresence = clamp01(visual.bossPresence) * (snapshot.bossReady ? 0 : 1)

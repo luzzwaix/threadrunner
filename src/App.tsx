@@ -462,12 +462,23 @@ function kill(model: GameModel, cause: HazardKind, focusX: number) {
   model.deathMutationReady = false
   model.mutationCuePlayed = false
   model.deathFocusX = focusX
-  model.deathFocusTimer = 0.24
-  model.hitStop = 0.085
-  model.flash = 0.22
-  model.shake = 0.4
+  model.deathFocusTimer = 0.28
+  model.hitStop = 0.09
+  model.flash = 0.16
+  model.shake = 0.32
   model.mutationPulse = 0
   model.laneV *= 0.25
+  // Push competing hazards/pickups out of the death frame immediately so the
+  // fracture sequence owns the focal plane within ~100–180 ms of contact.
+  for (const hazard of model.hazards) {
+    if (hazard.z < 6) {
+      hazard.z = Math.min(hazard.z, -18)
+      hazard.resolved = true
+    }
+  }
+  for (const pickup of model.pickups) {
+    if (pickup.active && pickup.z < 6) pickup.z = -24
+  }
   if (model.bossStarted) {
     model.bossState = advanceBossEncounter(model.bossPlan, model.bossState, 0, { playerDied: true })
   }
@@ -904,20 +915,39 @@ function CameraRig({ model, presentation }: { model: GameModel; presentation: Sc
       camera.lookAt(look)
       return
     }
-    const shake = model.shake > 0 ? model.shake * 0.12 : 0
+    // Restrained shake only on authored hit/death — never constant.
+    const shake = model.shake > 0 ? model.shake * 0.1 : 0
     const jitterX = Math.sin(model.shake * 181) * shake
     const jitterY = Math.cos(model.shake * 147) * shake
     const causeFocus = THREE.MathUtils.clamp(model.deathFocusTimer / 0.24, 0, 1)
     const narrow = size.width / Math.max(1, size.height) < 0.7
     const speedPressure = THREE.MathUtils.clamp((model.speed - 12.8) / 6, 0, 1)
-    const bossPullback = model.bossStarted ? (bossFrame.stage === 'intro' ? 0.82 : 0.38) : 0
-    const followFactor = narrow ? 0.86 : 0.13
-    const lookFactor = narrow ? 0.68 : 0.14
-    const focusX = THREE.MathUtils.lerp(model.playerX * followFactor, model.deathFocusX * (narrow ? 0.72 : 0.24), causeFocus)
-    camera.position.x = THREE.MathUtils.damp(camera.position.x, focusX + jitterX, 5, dt)
-    camera.position.y = THREE.MathUtils.damp(camera.position.y, 3.72 + speedPressure * 0.08 + bossPullback * 0.18 + model.jumpY * 0.04 + jitterY, 5, dt)
-    camera.position.z = THREE.MathUtils.damp(camera.position.z, 9.72 + speedPressure * 0.2 + bossPullback - causeFocus * 0.16, 5, dt)
-    look.set(THREE.MathUtils.lerp(model.playerX * lookFactor, model.deathFocusX * (narrow ? 0.6 : 0.36), causeFocus), 1.15, THREE.MathUtils.lerp(-2.35, PLAYER_Z - 0.7, causeFocus))
+    const bossPullback = model.bossStarted ? (bossFrame.stage === 'intro' ? 0.72 : 0.32) : 0
+    // Subtle landing settle on the camera — communicates weight without input lag.
+    const landKick = THREE.MathUtils.clamp(model.landingPulse, 0, 1) * 0.06
+    const takeoffLift = THREE.MathUtils.clamp(model.takeoffPulse, 0, 1) * 0.04
+    const followFactor = narrow ? 0.84 : 0.16
+    const lookFactor = narrow ? 0.66 : 0.16
+    // Slightly closer rear framing so the Thread Cat reads larger without hiding lanes.
+    const focusX = THREE.MathUtils.lerp(model.playerX * followFactor, model.deathFocusX * (narrow ? 0.72 : 0.28), causeFocus)
+    camera.position.x = THREE.MathUtils.damp(camera.position.x, focusX + jitterX, 6.2, dt)
+    camera.position.y = THREE.MathUtils.damp(
+      camera.position.y,
+      3.58 + speedPressure * 0.06 + bossPullback * 0.16 + model.jumpY * 0.05 + takeoffLift - landKick + jitterY,
+      6,
+      dt,
+    )
+    camera.position.z = THREE.MathUtils.damp(
+      camera.position.z,
+      9.15 + speedPressure * 0.16 + bossPullback - causeFocus * 0.22 + landKick * 0.3,
+      6,
+      dt,
+    )
+    look.set(
+      THREE.MathUtils.lerp(model.playerX * lookFactor, model.deathFocusX * (narrow ? 0.6 : 0.4), causeFocus),
+      1.22 + model.jumpY * 0.08,
+      THREE.MathUtils.lerp(-2.1, PLAYER_Z - 0.55, causeFocus),
+    )
     camera.lookAt(look)
   })
   return null
@@ -1789,18 +1819,20 @@ function GameScene({
   const accumulator = useRef(0)
   const phaseSnapshot = getRunPhaseSnapshot(model.phasePlan, model.distance)
   const bossFrame = getBossFrame(model.bossPlan, model.bossState)
+  // Phase backgrounds must be screenshot-distinguishable without relying on bloom.
   const worldColors = phaseSnapshot.phase === 'calm'
-    ? { background: '#070718', fog: '#0b0a22', key: '#d9e6ff', accent: '#4bdcff' }
+    ? { background: '#060814', fog: '#0a1024', key: '#d5e8ff', accent: '#3fd4ef' }
     : phaseSnapshot.phase === 'pressure'
-      ? { background: '#090619', fog: '#130a24', key: '#d7d5ff', accent: '#a45cff' }
-      : { background: '#100611', fog: '#1b0819', key: '#ffd6e0', accent: '#ff436f' }
+      ? { background: '#0c0614', fog: '#1a0a20', key: '#ffe0d4', accent: '#ff5f8a' }
+      : { background: '#12050e', fog: '#220812', key: '#ffc8d4', accent: '#ff3a68' }
+  // Intact body holds through impact recoil, then yields to fracture; returns for reconstruction lock-in.
   const showIntactThreadCat = presentation !== 'run'
     || model.mode !== 'dying'
-    || model.deathSequenceMs < 430
-    || model.deathSequenceMs >= 2250
+    || model.deathSequenceMs < 380
+    || model.deathSequenceMs >= 2100
   const threadCatPresentation: ScenePresentation = presentation === 'run'
     && model.mode === 'dying'
-    && model.deathSequenceMs >= 2250
+    && model.deathSequenceMs >= 2100
     ? 'reveal'
     : presentation
   useFrame((_, dt) => {
@@ -1815,13 +1847,36 @@ function GameScene({
   return (
     <>
       <color attach="background" args={[worldColors.background]} />
-      <fog attach="fog" args={[worldColors.fog, 18, phaseSnapshot.phase === 'collapse' ? 70 : 78]} />
-      <ambientLight intensity={0.56} color="#7873bd" />
-      <hemisphereLight args={['#8c7fff', '#090818', 1.15]} />
-      <directionalLight position={[-4, 8, 6]} intensity={2.4} color={worldColors.key} castShadow shadow-mapSize={[1024, 1024]} shadow-camera-far={35} />
-      <pointLight position={[4, 2.5, 1]} color="#ff3686" intensity={6} distance={13} />
-      <pointLight position={[-4, 3, -10]} color={worldColors.accent} intensity={7} distance={20} />
-      <pointLight position={[0, 3.2, 5.8]} color="#c7faff" intensity={4.2} distance={10} />
+      <fog attach="fog" args={[
+        worldColors.fog,
+        phaseSnapshot.phase === 'calm' ? 22 : phaseSnapshot.phase === 'pressure' ? 16 : 12,
+        phaseSnapshot.phase === 'collapse' ? 62 : phaseSnapshot.phase === 'pressure' ? 72 : 82,
+      ]} />
+      <ambientLight
+        intensity={phaseSnapshot.phase === 'calm' ? 0.62 : phaseSnapshot.phase === 'pressure' ? 0.5 : 0.44}
+        color={phaseSnapshot.phase === 'calm' ? '#6f7db8' : phaseSnapshot.phase === 'pressure' ? '#8a6a9a' : '#9a5a78'}
+      />
+      <hemisphereLight args={[
+        phaseSnapshot.phase === 'calm' ? '#7a90c8' : phaseSnapshot.phase === 'pressure' ? '#b07090' : '#c06080',
+        '#090818',
+        phaseSnapshot.phase === 'calm' ? 1.2 : 1.05,
+      ]} />
+      <directionalLight
+        position={phaseSnapshot.phase === 'pressure' ? [-2, 8, 4] : phaseSnapshot.phase === 'collapse' ? [-5, 6, 5] : [-4, 8, 6]}
+        intensity={phaseSnapshot.phase === 'calm' ? 2.55 : phaseSnapshot.phase === 'pressure' ? 2.2 : 1.9}
+        color={worldColors.key}
+        castShadow
+        shadow-mapSize={[1024, 1024]}
+        shadow-camera-far={35}
+      />
+      <pointLight
+        position={[4, 2.5, 1]}
+        color={phaseSnapshot.phase === 'calm' ? '#4ec8e8' : '#ff3686'}
+        intensity={phaseSnapshot.phase === 'calm' ? 3.2 : 5.4}
+        distance={13}
+      />
+      <pointLight position={[-4, 3, -10]} color={worldColors.accent} intensity={phaseSnapshot.phase === 'collapse' ? 8 : 6} distance={20} />
+      <pointLight position={[0, 3.2, 5.8]} color="#c7faff" intensity={phaseSnapshot.phase === 'calm' ? 5 : 3.6} distance={10} />
       <CameraRig model={model} presentation={presentation} />
       <Road model={model} />
       <TunnelArchitecture />
@@ -1856,11 +1911,21 @@ function GameScene({
           fragmentCount={112}
           timelineMs={model.deathSequenceMs}
           position={[model.playerX, 0.72 + model.jumpY, PLAYER_Z]}
-          scale={0.62}
+          scale={0.7}
         />
       )}
-      <ImpactEffects model={model} />
-      {presentation === 'run' && <Sparkles count={18} scale={[9, 5, 58]} position={[0, 2.6, -30]} size={1.25} speed={0.18} color="#6adff5" opacity={0.3} />}
+      {presentation === 'run' && model.mode === 'running' && <ImpactEffects model={model} />}
+      {presentation === 'run' && model.mode === 'running' && phaseSnapshot.phase !== 'collapse' && (
+        <Sparkles
+          count={phaseSnapshot.phase === 'calm' ? 10 : 14}
+          scale={[9, 5, 58]}
+          position={[0, 2.6, -30]}
+          size={1.1}
+          speed={0.14}
+          color={phaseSnapshot.phase === 'pressure' ? '#ff8aa8' : '#6adff5'}
+          opacity={phaseSnapshot.phase === 'calm' ? 0.22 : 0.26}
+        />
+      )}
     </>
   )
 }
@@ -2639,13 +2704,14 @@ function App() {
         </>
       )}
 
-      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 100 && hud.deathSequenceMs < 680 && (
+      {/* Cause first (post hit-stop), title later and lower so fracture/core stay visible. */}
+      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 140 && hud.deathSequenceMs < 620 && (
         <section className="death-overlay death-moment death-cause-stage">
           <div className="death-kicker">{hud.deathCause ? hud.deathCause.replaceAll('_', ' ').toUpperCase() : 'THREAD BROKEN'}</div>
         </section>
       )}
 
-      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 760 && hud.deathSequenceMs < 1500 && (
+      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 900 && hud.deathSequenceMs < 1680 && (
         <section className="death-overlay death-moment death-title-stage">
           <h1>THE RUN<br />REMEMBERS.</h1>
         </section>

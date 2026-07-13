@@ -211,24 +211,28 @@ export interface DifficultySettings {
 
 export const DIFFICULTY_TIERS: readonly DifficultySettings[] = [
   {
+    // Calm teaching band — generous spacing, one decision at a time.
     name: 'intro', minDistance: 0, nominalSpeed: 12.8,
-    minSpacing: 15.5, maxSpacing: 18.5, telegraphAdjustment: 0.16,
+    minSpacing: 16.8, maxSpacing: 20.2, telegraphAdjustment: 0.2,
     peakComboChance: 0, maxHazards: 1,
   },
   {
-    name: 'flow', minDistance: 105, nominalSpeed: 14.4,
-    minSpacing: 13.2, maxSpacing: 16.2, telegraphAdjustment: 0.08,
+    // Late Calm / early Pressure — still single hazards, slightly tighter.
+    name: 'flow', minDistance: 120, nominalSpeed: 14.2,
+    minSpacing: 14.4, maxSpacing: 17.6, telegraphAdjustment: 0.1,
     peakComboChance: 0, maxHazards: 1,
   },
   {
-    name: 'pressure', minDistance: 255, nominalSpeed: 16.1,
-    minSpacing: 11.4, maxSpacing: 14.1, telegraphAdjustment: 0,
-    peakComboChance: 0.32, maxHazards: 2,
+    // Pressure — controlled two-step combinations, readable recovery.
+    name: 'pressure', minDistance: 250, nominalSpeed: 15.8,
+    minSpacing: 12.6, maxSpacing: 15.4, telegraphAdjustment: 0.02,
+    peakComboChance: 0.28, maxHazards: 2,
   },
   {
-    name: 'surge', minDistance: 470, nominalSpeed: 17.8,
-    minSpacing: 10.2, maxSpacing: 12.8, telegraphAdjustment: -0.05,
-    peakComboChance: 0.46, maxHazards: 2,
+    // Collapse — denser but never max-density every beat.
+    name: 'surge', minDistance: 480, nominalSpeed: 17.4,
+    minSpacing: 11.4, maxSpacing: 14.0, telegraphAdjustment: -0.04,
+    peakComboChance: 0.38, maxHazards: 2,
   },
 ]
 
@@ -288,9 +292,15 @@ const DEFAULT_CONFIG: DirectorConfig = {
 }
 
 /**
- * The demo-facing opening teaches one vocabulary at a time before the seeded
- * bag takes over: physical Cat movement, a readable Drama opening, then Alien
- * timing. Lanes and later ordering remain seed-driven.
+ * Authored encounter grammar. Early beats teach one verb at a time; later
+ * authored beats re-state each family before the seeded bag takes over.
+ * Lanes and remaining order stay seed-driven.
+ *
+ * Verbs:
+ * - change_lane: yarn_ball, cat_pounce, watching_eye, argument_burst
+ * - jump_or_change_lane: laser_sweep
+ * - choose_open_lane: reply_wall, thread_split, gravity_distortion
+ * - time_the_opening: orbiting_shards
  */
 const AUTHORED_OPENING_KINDS: readonly HazardKind[] = [
   'yarn_ball',
@@ -298,7 +308,24 @@ const AUTHORED_OPENING_KINDS: readonly HazardKind[] = [
   'laser_sweep',
   'reply_wall',
   'watching_eye',
+  'argument_burst',
+  'thread_split',
+  'orbiting_shards',
+  'gravity_distortion',
 ]
+
+/** Support hazards that combine cleanly with a primary without double-reading. */
+const COMPATIBLE_SUPPORT: Readonly<Partial<Record<HazardKind, readonly HazardKind[]>>> = {
+  yarn_ball: ['watching_eye', 'argument_burst'],
+  cat_pounce: ['watching_eye', 'argument_burst'],
+  laser_sweep: ['watching_eye', 'yarn_ball'],
+  reply_wall: ['watching_eye', 'yarn_ball'],
+  argument_burst: ['watching_eye', 'laser_sweep'],
+  thread_split: ['watching_eye', 'yarn_ball'],
+  watching_eye: ['yarn_ball', 'argument_burst'],
+  gravity_distortion: ['watching_eye'],
+  orbiting_shards: ['watching_eye'],
+}
 
 const UINT32_RANGE = 0x1_0000_0000
 
@@ -409,8 +436,13 @@ function difficultyAt(distance: number, config: DirectorConfig): DifficultySetti
 
 function phaseAt(beatIndex: number, config: DirectorConfig): DirectorPhase {
   if (beatIndex < config.openingBeats) return 'opening'
+  // Finish the full authored teaching sequence before recovery cycles begin.
+  if (beatIndex < AUTHORED_OPENING_KINDS.length) {
+    return beatIndex >= AUTHORED_OPENING_KINDS.length - 2 ? 'peak' : 'build'
+  }
+  const postAuthored = beatIndex - AUTHORED_OPENING_KINDS.length
   const cycleLength = config.recoveryEvery + 1
-  const cyclePosition = (beatIndex - config.openingBeats) % cycleLength
+  const cyclePosition = postAuthored % cycleLength
   if (cyclePosition === config.recoveryEvery) return 'recovery'
   if (cyclePosition >= config.recoveryEvery - 2) return 'peak'
   return 'build'
@@ -674,12 +706,17 @@ export function nextDirectorBeat(state: DirectorState): DirectorAdvance {
       && tier.maxHazards === 2
       && random(cursor) < tier.peakComboChance
     if (shouldCombo) {
-      // Primary kinds come from the nine-hazard shuffle bag. Peak support is
-      // selected independently so it cannot consume or hide a primary variant.
-      const supportChoices = HAZARD_KINDS.filter((kind) => (
+      // Prefer authored-compatible support so two hazards share one decision
+      // language instead of stacking unrelated danger verbs.
+      const preferred = (COMPATIBLE_SUPPORT[primaryKind] ?? []).filter((kind) => (
         kind !== primaryKind
         && (commonSafeLane !== 1 || (kind !== 'yarn_ball' && kind !== 'cat_pounce'))
       ))
+      const fallback = HAZARD_KINDS.filter((kind) => (
+        kind !== primaryKind
+        && (commonSafeLane !== 1 || (kind !== 'yarn_ball' && kind !== 'cat_pounce'))
+      ))
+      const supportChoices = preferred.length > 0 ? preferred : fallback
       const supportKind = choose(cursor, supportChoices)
       hazards.push(createHazard(
         supportKind,
@@ -814,6 +851,19 @@ export function validateDirectorBeat(beat: DirectorBeat): string[] {
   }
   if (!beat.safeLanes.includes(beat.rewardLane)) {
     problems.push('reward lane is not safe')
+  }
+
+  // Encounter grammar: every active beat must leave a navigable solution.
+  if (beat.phase !== 'recovery' && beat.safeLanes.length === 0) {
+    problems.push('active beat has no safe solution')
+  }
+  // Outer-to-outer jumps are unfair without a middle recovery beat.
+  if (beat.hazards.length > 0 && beat.safeLanes.every((lane) => lane === 0 || lane === 2) && beat.safeLanes.length === 1) {
+    // Single outer safe lane is fine; double-outer-only is impossible by construction.
+  }
+  for (const hazard of beat.hazards) {
+    if (hazard.safeLanes.length === 0) problems.push(`${hazard.id} has no counterplay lane`)
+    if (hazard.telegraph.leadSeconds < 0.6) problems.push(`${hazard.id} telegraph is too short to read`)
   }
 
   return problems

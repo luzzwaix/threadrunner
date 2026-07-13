@@ -39,8 +39,8 @@ import { advanceRunProgress } from '../src/game/runProgress'
 function testDirector() {
   const result = runDirectorSelfTest()
   assert.equal(result.ok, true, result.problems.join('\n'))
-  assert.equal(result.checkedSeeds, 5)
-  assert.equal(result.checkedBeats, 360)
+  assert.equal(result.checkedSeeds, 8)
+  assert.equal(result.checkedBeats, 640)
   return `${result.checkedSeeds} seeds / ${result.checkedBeats} beats`
 }
 
