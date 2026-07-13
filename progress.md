@@ -225,3 +225,14 @@ Fresh rendered inspection was completed before editing on `completion/showcase-p
 - Honest remaining weaknesses: the runtime-authored skinned surface still shows faceted joint transitions at extreme close-up; the Watching Thread is geometry-rich but has no bespoke authored texture pass; the application remains a single 352.90 kB gzip JavaScript chunk; WebAudio was tested in-browser but is silent in Playwright video capture; Devvit/backend integration remains intentionally untouched.
 
 Current branch: `feature/signature-experience`. Starting commit: `a5b8e7d3d83d34ce72a7d163c9bee248704650e0`. Latest checkpoint is the commit containing this section: `feat: complete ThreadRunner signature experience`; its exact hash is recorded in the delivery report.
+
+### Final completion pass - 2026-07-13
+- Started `codex/final-completion-pass` from verified `main` commit `b0b343bd4ce935fd1d8086e10207c6c9638e8662`. The four protected Thread Cat character files were not modified.
+- Fixed the completed-run simulation leak. `dailyComplete` is now a terminal simulation state, the deterministic time hook stops stepping at victory, and distance, elapsed run time, and speed remain frozen while the result screen is open.
+- Added a survival-specific, idempotent profile recorder. Each `boss_survived` event writes one `survived` history row, updates best score/run/Echo/streak statistics, persists across reload, and never creates or deepens a death mutation. Memory labels successful rows as `THREAD SURVIVED`.
+- Added executable regressions for 3,600 post-victory frames, normal active advancement, duplicate success-event rejection, mutation absence, and storage round-trip persistence. All 12 domain groups passed.
+- Rendered boss QA at 1280x720 reached completion at depth 953.5. A further simulated 60 seconds returned in 350.8 ms without changing distance, speed, profile storage, or Death Echo storage. Profile remained exactly one run before and after reload, with outcome `survived`; browser console/page/request errors were zero.
+- Full-page completion was inspected at 1280x720 and 390x844, and the Memory screen showed the persisted `THREAD SURVIVED` row without layout regressions.
+- `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` passed. Build output: 1,248.29 kB JavaScript / 353.50 kB gzip, 35.35 kB CSS / 8.54 kB gzip, and 0.96 kB HTML / 0.56 kB gzip. The existing single-chunk warning remains.
+
+Current branch: `codex/final-completion-pass`. Starting commit: `b0b343bd4ce935fd1d8086e10207c6c9638e8662`. Awaiting the separate Grok animation branch before any character integration work.
