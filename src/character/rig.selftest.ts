@@ -1,5 +1,16 @@
 import * as THREE from 'three'
 import { MUTATION_CATALOG, type MutationId } from '../domain/mutations'
+import {
+  advanceAnimationPlayback,
+  assertPoseFinite,
+  createAnimationPlaybackState,
+  PRIMARY_BONES,
+  primaryBoneOwnershipValid,
+  runContactWindows,
+  sampleAnimationPose,
+  samplePrimaryPose,
+  SECONDARY_BONES,
+} from './animationState'
 import { THREAD_CAT_MUTATION_SOCKETS } from './mutations'
 import {
   THREAD_CAT_BONE_NAMES,
@@ -7,6 +18,7 @@ import {
   disposeThreadCatRig,
   type ThreadCatRig,
 } from './rig'
+import type { AnimationStateId, ThreadCatRuntime } from './types'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Thread Cat rig self-test failed: ${message}`)
@@ -38,6 +50,223 @@ function geometrySignature(rig: ThreadCatRig) {
     magnitude += Math.abs(position.getX(index)) + Math.abs(position.getY(index)) + Math.abs(position.getZ(index))
   }
   return `${position.count}:${magnitude.toFixed(4)}`
+}
+
+function baseRuntime(overrides: Partial<ThreadCatRuntime> = {}): ThreadCatRuntime {
+  return {
+    mode: 'running',
+    playerX: 0,
+    jumpY: 0,
+    jumpV: 0,
+    distance: 0,
+    speed: 16,
+    laneV: 0,
+    lean: 0,
+    takeoffPulse: 0,
+    landingPulse: 0,
+    pop: 0,
+    nearMissPulse: 0,
+    switchPulse: 0,
+    switchDirection: 0,
+    restartPulse: 0,
+    distortion: 0,
+    deathTimer: 0,
+    deathFocusX: 0,
+    mutationPulse: 0,
+    shieldPulse: 0,
+    shieldTimer: 0,
+    mutationIds: [],
+    mutationDepths: {},
+    ...overrides,
+  }
+}
+
+const ALL_STATES: AnimationStateId[] = [
+  'idle',
+  'run',
+  'laneLeft',
+  'laneRight',
+  'jumpAnticipation',
+  'jumpRise',
+  'jumpApex',
+  'jumpFall',
+  'jumpLand',
+  'hitLeft',
+  'hitRight',
+  'balanceLoss',
+  'death',
+  'reconstruction',
+]
+
+function runThreadCatAnimationSelfTest() {
+  assert(primaryBoneOwnershipValid(), 'primary and secondary bone ownership conflict')
+  assert(PRIMARY_BONES.length === 15, 'expected 15 primary bones')
+  assert(SECONDARY_BONES.length === 10, 'expected 10 secondary bones')
+  for (const bone of PRIMARY_BONES) {
+    assert(!(SECONDARY_BONES as readonly string[]).includes(bone), `primary bone ${bone} also marked secondary`)
+  }
+
+  // Every authored state samples finite pose values across the timeline.
+  for (const id of ALL_STATES) {
+    for (let step = 0; step <= 20; step += 1) {
+      const u = step / 20
+      const pose = sampleAnimationPose(id, u, step % 2 === 0 ? 1 : -1)
+      assertPoseFinite(pose, `${id}@${u.toFixed(2)}`)
+      for (const name of PRIMARY_BONES) {
+        assert(pose[name] !== undefined, `${id} missing primary bone ${name}`)
+      }
+      for (const name of SECONDARY_BONES) {
+        assert(pose[name] === undefined, `${id} must not author secondary bone ${name}`)
+      }
+    }
+  }
+
+  // Deterministic state resolution for identical runtime + playback clocks.
+  const playbackA = createAnimationPlaybackState()
+  const playbackB = createAnimationPlaybackState()
+  const runModel = baseRuntime({ distance: 12.5, speed: 18, mode: 'running' })
+  const snapA = advanceAnimationPlayback(runModel, 'run', playbackA, 1 / 60)
+  const snapB = advanceAnimationPlayback(runModel, 'run', playbackB, 1 / 60)
+  assert(snapA.id === snapB.id, 'state resolution is not deterministic')
+  assert(Math.abs(snapA.normalized - snapB.normalized) < 1e-9, 'normalized phase is not deterministic')
+  assert(snapA.id === 'run', `expected run state, got ${snapA.id}`)
+
+  // Run contact windows: left near 0, right near 0.5; feet do not share plant.
+  const leftPlant = runContactWindows(0)
+  const rightPlant = runContactWindows(0.5)
+  const passPose = runContactWindows(0.25)
+  assert(leftPlant.left && !leftPlant.right, 'left contact window invalid at phase 0')
+  assert(rightPlant.right && !rightPlant.left, 'right contact window invalid at phase 0.5')
+  assert(!passPose.left || !passPose.right, 'passing pose must not double-plant both feet')
+
+  // Lane reversal accepted at every normalized time — no rejection, crossfade from current pose.
+  for (let step = 0; step <= 10; step += 1) {
+    const playback = createAnimationPlaybackState()
+    // Start a left lane change.
+    let model = baseRuntime({
+      switchPulse: 1,
+      switchDirection: -1,
+      laneV: -5,
+      lean: -0.2,
+    })
+    advanceAnimationPlayback(model, 'run', playback, 1 / 60)
+    assert(String(playback.activeId) === 'laneLeft', 'lane left did not activate')
+
+    // Advance to a fraction of the lane animation.
+    const targetTime = (step / 10) * 0.5
+    playback.activeTime = targetTime
+    playback.blend = 1
+    playback.blendFrom = null
+    samplePrimaryPose(
+      advanceAnimationPlayback(
+        baseRuntime({ switchPulse: 0.4, switchDirection: -1, laneV: -3, lean: -0.15 }),
+        'run',
+        playback,
+        0,
+      ),
+      playback,
+    )
+
+    // Reverse to right at this percentage.
+    model = baseRuntime({
+      switchPulse: 1,
+      switchDirection: 1,
+      laneV: 5,
+      lean: 0.2,
+    })
+    // Reset prev pulse so rising edge is detected.
+    playback.prevSwitchPulse = 0.2
+    playback.prevSwitchDirection = -1
+    const reversed = advanceAnimationPlayback(model, 'run', playback, 1 / 60)
+    assert(
+      String(reversed.id) === 'laneRight' || String(playback.activeId) === 'laneRight',
+      `lane reversal rejected at normalized ${step / 10}`,
+    )
+    assert(playback.blendFrom !== null || playback.blend < 1 || playback.activeTime === 0,
+      'lane reversal did not establish a crossfade or reset')
+    const pose = samplePrimaryPose(reversed, playback)
+    assertPoseFinite(pose, `lane reverse@${step / 10}`)
+  }
+
+  // Jump state follows jumpY / jumpV correctly.
+  const jumpCases: Array<{ model: Partial<ThreadCatRuntime>; expect: AnimationStateId }> = [
+    { model: { takeoffPulse: 0.16, jumpY: 0, jumpV: 8.45 }, expect: 'jumpAnticipation' },
+    { model: { jumpY: 0.6, jumpV: 5 }, expect: 'jumpRise' },
+    { model: { jumpY: 1.4, jumpV: 0.2 }, expect: 'jumpApex' },
+    { model: { jumpY: 0.8, jumpV: -4 }, expect: 'jumpFall' },
+    { model: { landingPulse: 0.18, jumpY: 0, jumpV: 0 }, expect: 'jumpLand' },
+  ]
+  for (const testCase of jumpCases) {
+    const playback = createAnimationPlaybackState()
+    const snap = advanceAnimationPlayback(baseRuntime(testCase.model), 'run', playback, 1 / 60)
+    assert(snap.id === testCase.expect, `jump expected ${testCase.expect}, got ${snap.id}`)
+    assertPoseFinite(samplePrimaryPose(snap, playback), testCase.expect)
+  }
+
+  // Death cannot transition back into locomotion.
+  const deathPlayback = createAnimationPlaybackState()
+  let dying = baseRuntime({
+    mode: 'dying',
+    deathTimer: 0.5,
+    deathFocusX: 1,
+    playerX: 0,
+  })
+  let deathSnap = advanceAnimationPlayback(dying, 'run', deathPlayback, 1 / 60)
+  assert(
+    deathSnap.id === 'hitLeft' || deathSnap.id === 'hitRight' || deathSnap.id === 'balanceLoss' || deathSnap.id === 'death',
+    `death path entered unexpected state ${deathSnap.id}`,
+  )
+  assert(deathPlayback.lockedDeath, 'death lock not set')
+
+  // Even if mode flips to running without restart, lock must hold while lockedDeath is true
+  // (gameplay restart clears lock via restartPulse).
+  dying = baseRuntime({ mode: 'running', distance: 20, speed: 18 })
+  deathSnap = advanceAnimationPlayback(dying, 'run', deathPlayback, 1 / 60)
+  const locomotionIds = new Set([
+    'run', 'idle', 'laneLeft', 'laneRight',
+    'jumpAnticipation', 'jumpRise', 'jumpApex', 'jumpFall', 'jumpLand',
+  ])
+  assert(!locomotionIds.has(deathSnap.id), `death transitioned back into locomotion (${deathSnap.id})`)
+  assert(
+    deathSnap.id === 'hitLeft' || deathSnap.id === 'hitRight' || deathSnap.id === 'balanceLoss' || deathSnap.id === 'death',
+    `death escaped into unexpected state (${deathSnap.id})`,
+  )
+
+  // Reconstruction reaches a finite stable upright pose.
+  const rebuildPlayback = createAnimationPlaybackState()
+  rebuildPlayback.lockedDeath = true
+  const rebuild = advanceAnimationPlayback(
+    baseRuntime({ mode: 'restarting', restartPulse: 0.2 }),
+    'run',
+    rebuildPlayback,
+    1 / 60,
+  )
+  assert(rebuild.id === 'reconstruction', `expected reconstruction, got ${rebuild.id}`)
+  const rebuildPose = samplePrimaryPose(rebuild, rebuildPlayback)
+  assertPoseFinite(rebuildPose, 'reconstruction')
+  const pelvisY = rebuildPose.pelvis?.positionY
+  assert(pelvisY !== undefined && pelvisY > 0.6, 'reconstruction pelvis is not upright enough')
+  const endPose = sampleAnimationPose('reconstruction', 1)
+  assertPoseFinite(endPose, 'reconstruction end')
+  assert((endPose.pelvis?.positionY ?? 0) >= 0.68, 'reconstruction end pose is not stable upright')
+
+  // Showcase idle remains finite and does not enter run.
+  const idlePlayback = createAnimationPlaybackState()
+  const idleSnap = advanceAnimationPlayback(baseRuntime(), 'idle', idlePlayback, 1 / 60)
+  assert(idleSnap.id === 'idle', `showcase expected idle, got ${idleSnap.id}`)
+  assertPoseFinite(samplePrimaryPose(idleSnap, idlePlayback), 'idle')
+
+  return {
+    statesSampled: ALL_STATES.length,
+    finitePoses: true,
+    ownershipValid: true,
+    contactWindowsValid: true,
+    laneReversalAccepted: true,
+    jumpStatesValid: true,
+    deathLockHolds: true,
+    reconstructionStable: true,
+    deterministic: true,
+  }
 }
 
 export function runThreadCatRigSelfTest() {
@@ -84,12 +313,15 @@ export function runThreadCatRigSelfTest() {
     )
     assert(new Set(depthSignatures).size === 5, 'mutation depths 1-5 do not produce five distinct visual states')
 
+    const animation = runThreadCatAnimationSelfTest()
+
     return {
       boneCount: baseline.skeleton.bones.length,
       normalizedSkinning: true,
       validMutationSockets: MUTATION_CATALOG.length,
       visibleMutationLayers: mutationIds.length,
       distinctDepthStates: new Set(depthSignatures).size,
+      animation,
     }
   } finally {
     rigs.forEach(disposeThreadCatRig)
