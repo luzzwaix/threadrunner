@@ -911,9 +911,11 @@ export function resolveAnimationState(
   const airborne = !showcase && model.jumpY > 0.001 ? 1 : 0
   const anticipation = showcase ? 0 : THREE.MathUtils.clamp(model.takeoffPulse / 0.16, 0, 1)
   const landing = showcase ? 0 : THREE.MathUtils.clamp(model.landingPulse / 0.18, 0, 1)
-  const deathProgress = !showcase && (model.mode === 'dying' || model.mode === 'dead' || playback.lockedDeath)
+  const inDeathMode = !showcase && (model.mode === 'dying' || model.mode === 'dead')
+  const inRebuild = !showcase && (model.mode === 'restarting' || model.restartPulse > 0.02)
+  const deathProgress = inDeathMode
     ? (model.mode === 'dead' ? 1 : deathProgressOf(model))
-    : 0
+    : (!showcase && playback.lockedDeath && !inRebuild ? 1 : 0)
   const collisionSide = Math.sign(model.deathFocusX - model.playerX) || 1
   const switchIntent = showcase ? 0 : model.switchPulse * model.switchDirection
 
@@ -923,9 +925,9 @@ export function resolveAnimationState(
   let duration = 1
   let runWeight = 0
 
-  // Priority: death/reconstruction > hit > jump > lane > run > idle
-  if (!showcase && (model.mode === 'dying' || model.mode === 'dead' || playback.lockedDeath)) {
-    playback.lockedDeath = true
+  // Priority: active death > reconstruction > death-lock hold > jump > lane > run > idle
+  // Reconstruction outranks lockedDeath so restart can rebuild; locomotion never does.
+  if (inDeathMode) {
     if (deathProgress < 0.22) {
       id = collisionSide >= 0 ? 'hitRight' : 'hitLeft'
       normalized = deathProgress / 0.22
@@ -936,15 +938,21 @@ export function resolveAnimationState(
       duration = 0.19
     } else {
       id = 'death'
-      normalized = (deathProgress - 0.45) / 0.55
+      normalized = model.mode === 'dead' ? 1 : (deathProgress - 0.45) / 0.55
       duration = 0.45
     }
     time = normalized * duration
-  } else if (!showcase && (model.mode === 'restarting' || model.restartPulse > 0.02)) {
+  } else if (inRebuild) {
     id = 'reconstruction'
     duration = 0.36
     normalized = THREE.MathUtils.clamp(1 - model.restartPulse, 0, 1)
     time = normalized * duration
+  } else if (!showcase && playback.lockedDeath) {
+    // Hold terminal collapse — never fall through into locomotion without reconstruction.
+    id = 'death'
+    duration = 0.45
+    normalized = 1
+    time = duration
   } else if (!showcase && (airborne || anticipation > 0.04 || landing > 0.04)) {
     // Jump phases are derived only from existing model fields — never drive physics.
     if (landing > 0.04 && grounded) {
@@ -1070,15 +1078,12 @@ export function advanceAnimationPlayback(
     return resolveAnimationState(model, presentation, playback)
   }
 
-  // Death lock: never return to locomotion from death without reconstruction/restart.
+  // Death lock: never return to locomotion without a reconstruction pass.
   if (model.mode === 'dying' || model.mode === 'dead') {
     playback.lockedDeath = true
   }
-  if (model.mode === 'restarting' || model.restartPulse > 0.5) {
-    // Reconstruction unlocks death lock so a new run can locomote again.
-    if (model.restartPulse > 0.85) playback.lockedDeath = false
-  }
-  if (model.mode === 'running' && model.restartPulse <= 0 && model.deathTimer <= 0) {
+  // Unlock only as reconstruction finishes — not merely because mode is running.
+  if ((model.mode === 'restarting' || model.restartPulse > 0.02) && model.restartPulse <= 0.12) {
     playback.lockedDeath = false
   }
 

@@ -246,7 +246,16 @@ function testThreadCatRig() {
   assert.equal(result.validMutationSockets, 6)
   assert.equal(result.visibleMutationLayers, 6)
   assert.equal(result.distinctDepthStates, 5)
-  return '26 bones / normalized weights / 6 sockets / 5 depth states'
+  assert.equal(result.animation.statesSampled, 14)
+  assert.equal(result.animation.finitePoses, true)
+  assert.equal(result.animation.ownershipValid, true)
+  assert.equal(result.animation.contactWindowsValid, true)
+  assert.equal(result.animation.laneReversalAccepted, true)
+  assert.equal(result.animation.jumpStatesValid, true)
+  assert.equal(result.animation.deathLockHolds, true)
+  assert.equal(result.animation.reconstructionStable, true)
+  assert.equal(result.animation.deterministic, true)
+  return '26 bones / authored animation states / contact + reversal + death lock'
 }
 
 const results = [
