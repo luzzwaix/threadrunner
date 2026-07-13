@@ -4,14 +4,100 @@ import { Hono } from 'hono'
 import { runRedisRoundtrip } from './core/redisHealth'
 import { processCommentCreate } from './core/commentTrigger'
 import type { CommentCreateEvent } from './core/voteEligibility'
-import { runDailyRollover, ensureCurrentDailyRunConfig } from './core/dailyScheduler'
+import { runDailyRollover, ensureCurrentDailyRunConfig, utcDayOf } from './core/dailyScheduler'
+import { getCurrentDailyRunConfig, getVoteTallies, getProfile, saveProfile, getLeaderboard, addToLeaderboard, markRunSubmitted } from './core/voteStore'
+import { getTodayRunConfig as getLocalTodayRunConfig, getDailySeed, normalizeDailyDate } from '../domain/dailyRun'
+import { defaultProfile } from '../domain/profile'
+import type { DailyRunConfig, CommandVoteCounts } from '../domain/dailyRun'
+import type { ThreadRunnerProfileV1 } from '../domain/profile'
+import type { LeaderboardEntry } from '../platform/types'
 
 const app = new Hono()
+
+function convertBackendConfigToFrontend(stored: any, date?: string): DailyRunConfig {
+  const day = date || stored.date || normalizeDailyDate()
+  const modifiers = { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' } as const
+  return {
+    ...modifiers,
+    date: day,
+    seed: getDailySeed(day, modifiers),
+  }
+}
+
+function convertVoteTallyToCommandCounts(tally: any): CommandVoteCounts {
+  return {
+    curse: { cats: tally.curse_cats || 0 },
+    trap: { drama: tally.trap_drama || 0 },
+    bless: { wholesome: tally.bless_wholesome || 0 },
+    mutate: { alien: tally.mutate_alien || 0 },
+    total: Object.values(tally).reduce((a, b) => (a as number) + (b as number), 0),
+    uniqueVoters: 0,
+  }
+}
 
 // Client-facing API. The Devvit web view may only fetch `/api/*` routes.
 app.get('/api/health', (c) =>
   c.json({ status: 'ok', service: 'threadrunner-server', now: new Date().toISOString() }),
 )
+
+app.get('/api/daily-run', async (c) => {
+  const dateParam = c.req.query('date')
+  const date = dateParam ? normalizeDailyDate(dateParam) : normalizeDailyDate()
+  const storedConfig = await getCurrentDailyRunConfig(redis)
+  if (storedConfig) {
+    return c.json(convertBackendConfigToFrontend(storedConfig, date))
+  }
+  return c.json(getLocalTodayRunConfig(date))
+})
+
+app.get('/api/community-results', async (c) => {
+  const dateParam = c.req.query('date')
+  const date = dateParam ? normalizeDailyDate(dateParam) : normalizeDailyDate()
+  const storedConfig = await getCurrentDailyRunConfig(redis)
+  const tally = storedConfig ? await getVoteTallies(redis, storedConfig.date) : {}
+  const votes = convertVoteTallyToCommandCounts(tally)
+  const tomorrow = getLocalTodayRunConfig(normalizeDailyDate(new Date(Date.now() + 86400000)))
+  return c.json({
+    sourceDate: date,
+    votes,
+    winners: { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' },
+    tomorrow,
+  })
+})
+
+app.get('/api/profile', async (c) => {
+  // TODO: get user from Devvit context! For now use mock user id
+  const userId = c.req.query('userId') || 'mock-user-123'
+  let profile = await getProfile(redis, userId)
+  if (!profile) {
+    profile = defaultProfile
+  }
+  return c.json(profile)
+})
+
+app.post('/api/profile', async (c) => {
+  const userId = c.req.query('userId') || 'mock-user-123'
+  const profile = await c.req.json<ThreadRunnerProfileV1>()
+  await saveProfile(redis, userId, profile)
+  return c.json(profile)
+})
+
+app.post('/api/run', async (c) => {
+  const entry = await c.req.json<LeaderboardEntry & { runId: string }>()
+  const submitted = await markRunSubmitted(redis, entry.runId)
+  if (!submitted) {
+    return c.json({ error: 'Run already submitted' }, 409)
+  }
+  await addToLeaderboard(redis, entry)
+  // TODO: update user's profile with new run!
+  return c.json({ status: 'ok' })
+})
+
+app.get('/api/leaderboard', async (c) => {
+  const limit = Number(c.req.query('limit')) || 20
+  const entries = await getLeaderboard(redis, limit)
+  return c.json(entries)
+})
 
 // Moderator menu action verifying live Redis read/write inside Devvit.
 app.post('/internal/menu/redis-check', async (c) => {

@@ -1,5 +1,7 @@
 import type { EligibleVote } from './voteEligibility'
 import { THEME_KEYS, type ThemeKey } from './voteCommands'
+import type { ThreadRunnerProfileV1 } from '../../domain/profile'
+import type { LeaderboardEntry } from '../../platform/types'
 
 const PREFIX = 'threadrunner'
 
@@ -8,6 +10,9 @@ export const voteKeys = {
   voters: (utcDay: string) => `${PREFIX}:votes:voters:${utcDay}`,
   currentConfig: `${PREFIX}:run:config:current`,
   history: (utcDay: string) => `${PREFIX}:run:history:${utcDay}`,
+  profile: (userId: string) => `${PREFIX}:profile:${userId}`,
+  leaderboard: `${PREFIX}:leaderboard`,
+  runId: (runId: string) => `${PREFIX}:run:${runId}`,
 } as const
 
 export interface StoredDailyRunConfig {
@@ -26,6 +31,37 @@ export interface StoredDailyRunConfig {
 
 /** Fallback theme used when no config and no previous winner exist. */
 export const DEFAULT_THEME: ThemeKey = 'curse_cats'
+
+export async function getProfile(redis: Pick<VoteRedisLike, 'get'>, userId: string): Promise<ThreadRunnerProfileV1 | null> {
+  const raw = await redis.get(voteKeys.profile(userId))
+  if (!raw) return null
+  return JSON.parse(raw) as ThreadRunnerProfileV1
+}
+
+export async function saveProfile(redis: Pick<VoteRedisLike, 'set'>, userId: string, profile: ThreadRunnerProfileV1): Promise<void> {
+  await redis.set(voteKeys.profile(userId), JSON.stringify(profile))
+}
+
+export async function getLeaderboard(redis: Pick<VoteRedisLike, 'get'>, limit: number = 20): Promise<LeaderboardEntry[]> {
+  const raw = await redis.get(voteKeys.leaderboard)
+  if (!raw) return []
+  const entries = JSON.parse(raw) as LeaderboardEntry[]
+  return entries.slice(0, limit)
+}
+
+export async function addToLeaderboard(redis: Pick<VoteRedisLike, 'get' | 'set'>, entry: LeaderboardEntry): Promise<void> {
+  const current = await getLeaderboard(redis, 100)
+  const updated = [...current, entry].sort((a, b) => b.score - a.score).slice(0, 100)
+  await redis.set(voteKeys.leaderboard, JSON.stringify(updated))
+}
+
+export async function markRunSubmitted(redis: Pick<VoteRedisLike, 'get' | 'set'>, runId: string): Promise<boolean> {
+  const key = voteKeys.runId(runId)
+  const exists = await redis.get(key)
+  if (exists) return false
+  await redis.set(key, '1')
+  return true
+}
 
 export interface VoteTransaction {
   multi(): Promise<void>
