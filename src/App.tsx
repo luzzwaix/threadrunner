@@ -53,7 +53,6 @@ import {
 import { WatchingThreadBoss } from './boss/WatchingThreadBoss'
 import { ThreadCatFracture } from './effects/ThreadCatFracture'
 import { FRACTURE_TIMELINE_MS, type FracturePhase } from './effects/fracturePool'
-import { DeathEcho } from './memory/DeathEchoGhost'
 import {
   captureDeathEchoSample,
   captureDeathEchoTerminalSample,
@@ -1825,14 +1824,14 @@ function GameScene({
     : phaseSnapshot.phase === 'pressure'
       ? { background: '#0c0614', fog: '#1a0a20', key: '#ffe0d4', accent: '#ff5f8a' }
       : { background: '#12050e', fog: '#220812', key: '#ffc8d4', accent: '#ff3a68' }
-  // Intact body holds through impact recoil, then yields to fracture; returns for reconstruction lock-in.
+  // Impact hold → fracture → reconstruction hold with mutation already on mesh.
   const showIntactThreadCat = presentation !== 'run'
     || model.mode !== 'dying'
-    || model.deathSequenceMs < 380
-    || model.deathSequenceMs >= 2100
+    || model.deathSequenceMs < 320
+    || model.deathSequenceMs >= 2000
   const threadCatPresentation: ScenePresentation = presentation === 'run'
     && model.mode === 'dying'
-    && model.deathSequenceMs >= 2100
+    && model.deathSequenceMs >= 2000
     ? 'reveal'
     : presentation
   useFrame((_, dt) => {
@@ -1881,15 +1880,13 @@ function GameScene({
       <Road model={model} />
       <TunnelArchitecture />
       {presentation === 'run' && <PhaseEnvironment snapshot={phaseSnapshot} distance={model.distance} />}
-      {presentation === 'run' && (
+      {presentation === 'run' && model.mode === 'running' && (
         <WatchingThreadBoss frame={bossFrame} playerZ={PLAYER_Z} visible={model.bossStarted} />
       )}
-      {presentation === 'run' && <SpeedLines model={model} />}
+      {presentation === 'run' && model.mode === 'running' && <SpeedLines model={model} />}
       {presentation === 'run' && model.mode === 'running' && <EchoPickups model={model} />}
-      {presentation === 'run' && model.mode === 'running' && (
-        <DeathEcho trace={model.deathEchoTrace} currentDistance={() => model.distance} playerZ={PLAYER_Z} />
-      )}
-      {presentation === 'run' && <Hazards model={model} />}
+      {/* Death Echo Option B: not rendered during the main run. Trace still records. */}
+      {presentation === 'run' && model.mode === 'running' && <Hazards model={model} />}
       {presentation !== 'run' && <MemoryStage />}
       <PlayerGuide model={model} />
       <group visible={showIntactThreadCat}>
@@ -1911,20 +1908,13 @@ function GameScene({
           fragmentCount={112}
           timelineMs={model.deathSequenceMs}
           position={[model.playerX, 0.72 + model.jumpY, PLAYER_Z]}
-          scale={0.7}
+          scale={0.72}
         />
       )}
       {presentation === 'run' && model.mode === 'running' && <ImpactEffects model={model} />}
-      {presentation === 'run' && model.mode === 'running' && phaseSnapshot.phase !== 'collapse' && (
-        <Sparkles
-          count={phaseSnapshot.phase === 'calm' ? 10 : 14}
-          scale={[9, 5, 58]}
-          position={[0, 2.6, -30]}
-          size={1.1}
-          speed={0.14}
-          color={phaseSnapshot.phase === 'pressure' ? '#ff8aa8' : '#6adff5'}
-          opacity={phaseSnapshot.phase === 'calm' ? 0.22 : 0.26}
-        />
+      {/* Ambient sparkles only in Calm, very sparse — never during Pressure/Collapse/death. */}
+      {presentation === 'run' && model.mode === 'running' && phaseSnapshot.phase === 'calm' && (
+        <Sparkles count={6} scale={[8, 4, 50]} position={[0, 3.2, -32]} size={0.9} speed={0.1} color="#5ad4e8" opacity={0.16} />
       )}
     </>
   )
@@ -2588,11 +2578,11 @@ function App() {
           </div>
 
           <div className="community-hook">
-            <span>YESTERDAY'S COMMENTS SHAPED TODAY'S RUN</span>
-            <div className="community-command-row"><code>!curse cats</code><b>{communityResults?.votes.curse.cats ?? '—'} VOTES</b><em>CATS</em></div>
-            <div className="community-command-row"><code>!trap drama</code><b>{communityResults?.votes.trap.drama ?? '—'} VOTES</b><em>DRAMA</em></div>
-            <div className="community-command-row"><code>!mutate alien</code><b>{communityResults?.votes.mutate.alien ?? '—'} VOTES</b><em>ALIEN</em></div>
-            <small>{communityStatus === 'ready' ? `${communityResults?.votes.uniqueVoters ?? 0} COMMUNITY VOICES // WHITELISTED COMMANDS ONLY` : communityStatus === 'loading' ? 'COUNTING YESTERDAY\'S COMMANDS' : 'LOCAL COMMUNITY DATA UNAVAILABLE'}</small>
+            <span className="community-hook-label">YESTERDAY&apos;S VOTES</span>
+            <div className="community-command-row"><code>!curse cats</code><b>{communityResults?.votes.curse.cats ?? '—'}</b><em>CATS</em></div>
+            <div className="community-command-row"><code>!trap drama</code><b>{communityResults?.votes.trap.drama ?? '—'}</b><em>DRAMA</em></div>
+            <div className="community-command-row"><code>!mutate alien</code><b>{communityResults?.votes.mutate.alien ?? '—'}</b><em>ALIEN</em></div>
+            <small>{communityStatus === 'ready' ? `${communityResults?.votes.uniqueVoters ?? 0} VOICES` : communityStatus === 'loading' ? 'COUNTING…' : 'LOCAL MODE'}</small>
           </div>
         </section>
       )}
@@ -2604,16 +2594,16 @@ function App() {
             <button type="button" className="text-action" onClick={() => { playButtonCue(); setAppView(communityReturnView.current) }}>BACK</button>
           </header>
           <div className="community-intro">
-            <div className="eyebrow">YESTERDAY SPOKE // TODAY'S TUNNEL LISTENED</div>
-            <h1>Yesterday's comments<br />became today's danger.</h1>
+            <div className="eyebrow">YESTERDAY SPOKE // TODAY&apos;S TUNNEL LISTENED</div>
+            <h1 className="community-headline">Yesterday&apos;s comments became today&apos;s danger.</h1>
             <p>Only strict, supported commands count. One person, one latest vote per category. Tomorrow the community shapes a new run.</p>
           </div>
-          <div className="vote-ledger">
+          <div className="vote-ledger" aria-label="Winning commands">
             <div className="eyebrow">WINNING COMMANDS</div>
-            <div><code>!curse cats</code><span>{communityResults ? communityResults.votes.curse.cats : '—'} VOTES</span><strong>CAT HAZARDS</strong></div>
-            <div><code>!trap drama</code><span>{communityResults ? communityResults.votes.trap.drama : '—'} VOTES</span><strong>REPLY TRAPS</strong></div>
-            <div><code>!bless wholesome</code><span>{communityResults ? communityResults.votes.bless.wholesome : '—'} VOTES</span><strong>RARE HALO</strong></div>
-            <div><code>!mutate alien</code><span>{communityResults ? communityResults.votes.mutate.alien : '—'} VOTES</span><strong>ALIEN SCARS</strong></div>
+            <div className="vote-ledger-row"><code>!curse cats</code><span>{communityResults ? communityResults.votes.curse.cats : '—'} VOTES</span><strong>CAT HAZARDS</strong></div>
+            <div className="vote-ledger-row"><code>!trap drama</code><span>{communityResults ? communityResults.votes.trap.drama : '—'} VOTES</span><strong>REPLY TRAPS</strong></div>
+            <div className="vote-ledger-row"><code>!bless wholesome</code><span>{communityResults ? communityResults.votes.bless.wholesome : '—'} VOTES</span><strong>RARE HALO</strong></div>
+            <div className="vote-ledger-row"><code>!mutate alien</code><span>{communityResults ? communityResults.votes.mutate.alien : '—'} VOTES</span><strong>ALIEN SCARS</strong></div>
           </div>
           <aside className="tomorrow-preview">
             <div className="eyebrow">TODAY'S RESULT // {communityResults ? formatRunDate(communityResults.tomorrow.date) : 'CALCULATING'}</div>
@@ -2705,13 +2695,15 @@ function App() {
       )}
 
       {/* Cause first (post hit-stop), title later and lower so fracture/core stay visible. */}
-      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 140 && hud.deathSequenceMs < 620 && (
+      {/* Cause only — brief, low, never covers fracture. */}
+      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 120 && hud.deathSequenceMs < 480 && (
         <section className="death-overlay death-moment death-cause-stage">
           <div className="death-kicker">{hud.deathCause ? hud.deathCause.replaceAll('_', ' ').toUpperCase() : 'THREAD BROKEN'}</div>
         </section>
       )}
 
-      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 900 && hud.deathSequenceMs < 1680 && (
+      {/* Title delayed and short — never spans reconstruction. */}
+      {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 1100 && hud.deathSequenceMs < 1650 && (
         <section className="death-overlay death-moment death-title-stage">
           <h1>THE RUN<br />REMEMBERS.</h1>
         </section>

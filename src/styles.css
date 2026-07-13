@@ -221,15 +221,14 @@ button { font: inherit; }
   transform: translateY(-48%);
 }
 
-.today-copy h1,
-.community-intro h1 {
+.today-copy h1 {
   margin: 8px 0 12px;
   font-family: "Arial Narrow", Impact, sans-serif;
-  font-size: clamp(62px, 7.7vw, 112px);
+  font-size: clamp(48px, 6.4vw, 92px);
   font-style: italic;
   font-weight: 900;
   letter-spacing: -.055em;
-  line-height: .74;
+  line-height: .78;
   text-shadow: 0 8px 38px rgba(0, 0, 0, .7), 0 0 28px rgba(82, 226, 255, .12);
 }
 
@@ -298,13 +297,14 @@ button { font: inherit; }
   position: absolute;
   right: clamp(22px, 4vw, 64px);
   bottom: clamp(22px, 4vw, 56px);
-  width: min(330px, 29vw);
+  z-index: 2;
+  width: min(280px, 26vw);
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 14px 15px 12px;
+  gap: 4px;
+  padding: 12px 14px 10px;
   border-right: 2px solid var(--alien);
-  background: linear-gradient(270deg, rgba(31, 19, 69, .72), transparent);
+  background: linear-gradient(270deg, rgba(31, 19, 69, .78), rgba(8, 8, 24, .35));
   text-align: right;
 }
 
@@ -316,10 +316,10 @@ button { font: inherit; }
 
 .community-command-row {
   display: grid;
-  grid-template-columns: minmax(105px, 1fr) 62px 47px;
+  grid-template-columns: minmax(90px, 1fr) 36px 42px;
   align-items: center;
-  gap: 7px;
-  min-height: 20px;
+  gap: 6px;
+  min-height: 18px;
   border-bottom: 1px solid rgba(174, 104, 255, .14);
 }
 
@@ -339,32 +339,68 @@ button { font: inherit; }
 
 .community-intro {
   position: absolute;
-  top: 22%;
+  top: clamp(72px, 12vh, 120px);
   left: clamp(24px, 5vw, 76px);
-  width: min(560px, 45vw);
+  width: min(480px, 42vw);
+  z-index: 2;
 }
 
-.community-intro h1 { font-size: clamp(42px, 5.8vw, 82px); line-height: .85; }
+/* Bounded headline — never covers winning commands. */
+.community-headline,
+.community-intro h1 {
+  margin: 6px 0 10px;
+  max-width: 18ch;
+  font-family: "Arial Narrow", Impact, sans-serif;
+  font-size: clamp(22px, 2.8vw, 36px);
+  font-style: italic;
+  font-weight: 900;
+  letter-spacing: -.02em;
+  line-height: 1.05;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, .65);
+}
+
+.community-intro p {
+  max-width: 42ch;
+  margin: 0;
+  color: rgba(210, 216, 237, .7);
+  font-size: clamp(10px, 1.1vw, 12px);
+  line-height: 1.5;
+}
 
 .vote-ledger {
   position: absolute;
   left: clamp(24px, 5vw, 76px);
-  bottom: clamp(28px, 5vw, 66px);
-  width: min(650px, 53vw);
+  top: clamp(240px, 42vh, 360px);
+  bottom: auto;
+  width: min(520px, 48vw);
+  z-index: 3;
+  padding-top: 4px;
   border-top: 1px solid rgba(102, 231, 255, .24);
+  background: linear-gradient(180deg, rgba(6, 8, 22, .55), transparent 120%);
 }
 
 .vote-ledger > .eyebrow { padding: 10px 0 7px; }
+.vote-ledger-row,
 .vote-ledger > div:not(.eyebrow) {
   display: grid;
-  grid-template-columns: 1fr 82px 110px;
+  grid-template-columns: minmax(120px, 1.4fr) 72px minmax(90px, 1fr);
   align-items: center;
-  min-height: 33px;
+  gap: 8px;
+  min-height: 32px;
   border-top: 1px solid rgba(120, 133, 183, .12);
 }
 
-.vote-ledger span { color: var(--cyan); font-size: 7px; font-weight: 900; letter-spacing: .11em; }
-.vote-ledger strong { color: rgba(211, 216, 238, .58); font-size: 7px; letter-spacing: .11em; }
+.vote-ledger span { color: var(--cyan); font-size: 8px; font-weight: 900; letter-spacing: .1em; }
+.vote-ledger strong { color: rgba(211, 216, 238, .7); font-size: 8px; letter-spacing: .1em; text-align: right; }
+
+.community-hook-label {
+  display: block;
+  margin-bottom: 4px;
+  color: rgba(201, 205, 231, .65);
+  font-size: 7px;
+  font-weight: 900;
+  letter-spacing: .16em;
+}
 
 .tomorrow-preview {
   position: absolute;
