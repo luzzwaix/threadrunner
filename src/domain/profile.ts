@@ -45,6 +45,7 @@ export interface RunMemory {
   date: string
   score: number
   echo: number
+  outcome: 'death' | 'survived'
   deathCause: string
   config: DailyRunConfig
   mutationUnlocked: MutationId | null
@@ -69,6 +70,8 @@ export interface ThreadRunnerProfileV1 {
   seenOnboarding: boolean
   mutations: MutationMemory[]
   runHistory: RunMemory[]
+  /** Durable idempotency ledger: at most one successful record per deterministic Daily Run. */
+  completedDailyRunIds: string[]
   audio: AudioPreferences
   createdAt: string
   updatedAt: string
@@ -91,6 +94,22 @@ export interface CompletedRunResult {
   mutationUnlocked: MutationMemory | null
   /** Present for both a first unlock and every unique repeat death. */
   mutationChanged: MutationChange | null
+}
+
+export interface SuccessfulRunInput {
+  /** Stable deterministic Daily Run identifier used to make persistence idempotent. */
+  id: string
+  date: string
+  score: number
+  echo: number
+  config: DailyRunConfig
+  completedAt?: string
+}
+
+export interface SuccessfulRunResult {
+  profile: ThreadRunnerProfileV1
+  recorded: boolean
+  memory: RunMemory | null
 }
 
 interface MigrationOptions {
@@ -159,6 +178,7 @@ export function createDefaultProfile(now: Date = new Date()): ThreadRunnerProfil
     seenOnboarding: false,
     mutations: [],
     runHistory: [],
+    completedDailyRunIds: [],
     audio: { muted: false, musicVolume: 0.4, sfxVolume: 0.86 },
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -223,6 +243,7 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
       const run = record(candidate)
       if (typeof run.id !== 'string' || typeof run.date !== 'string' || typeof run.config !== 'object') continue
       const date = isoDate(run.date, today)
+      const deathCause = normalizeDeathCause(typeof run.deathCause === 'string' ? run.deathCause : 'legacy-run')
       const mutationUnlocked = isMutationId(run.mutationUnlocked) ? run.mutationUnlocked : null
       const mutationAffected = isMutationId(run.mutationAffected) ? run.mutationAffected : mutationUnlocked
       history.push({
@@ -230,7 +251,8 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
         date,
         score: count(run.score),
         echo: count(run.echo),
-        deathCause: normalizeDeathCause(typeof run.deathCause === 'string' ? run.deathCause : 'legacy-run'),
+        outcome: run.outcome === 'survived' || deathCause === 'thread-survived' ? 'survived' : 'death',
+        deathCause,
         config: dailyConfig(run.config, date),
         mutationUnlocked,
         mutationAffected,
@@ -239,6 +261,20 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
       })
       if (history.length >= MAX_RUN_HISTORY) break
     }
+  }
+  const completedDailyRunIds: string[] = []
+  const seenCompletedDailyRunIds = new Set<string>()
+  if (Array.isArray(source.completedDailyRunIds)) {
+    for (const candidate of source.completedDailyRunIds) {
+      if (typeof candidate !== 'string' || candidate.length === 0 || seenCompletedDailyRunIds.has(candidate)) continue
+      seenCompletedDailyRunIds.add(candidate)
+      completedDailyRunIds.push(candidate)
+    }
+  }
+  for (const run of history) {
+    if (run.outcome !== 'survived' || seenCompletedDailyRunIds.has(run.id)) continue
+    seenCompletedDailyRunIds.add(run.id)
+    completedDailyRunIds.push(run.id)
   }
   const audio = record(source.audio)
 
@@ -252,6 +288,7 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
     seenOnboarding: source.seenOnboarding === true,
     mutations,
     runHistory: history,
+    completedDailyRunIds,
     audio: {
       muted: typeof audio.muted === 'boolean' ? audio.muted : fallback.audio.muted,
       musicVolume: clamp01(audio.musicVolume, fallback.audio.musicVolume),
@@ -348,6 +385,7 @@ export function recordCompletedRun(profileInput: ThreadRunnerProfileV1, run: Com
     date,
     score: count(run.score),
     echo: count(run.echo),
+    outcome: 'death',
     deathCause,
     config: run.config,
     mutationUnlocked: mutationUnlocked?.id ?? null,
@@ -363,4 +401,45 @@ export function recordCompletedRun(profileInput: ThreadRunnerProfileV1, run: Com
   profile.runHistory = [memory, ...profile.runHistory.filter((item) => item.id !== runId)].slice(0, MAX_RUN_HISTORY)
   profile.updatedAt = completedAt
   return { profile, mutationUnlocked, mutationChanged }
+}
+
+export function recordSuccessfulRun(
+  profileInput: ThreadRunnerProfileV1,
+  run: SuccessfulRunInput,
+): SuccessfulRunResult {
+  const completedAt = run.completedAt ? new Date(run.completedAt).toISOString() : new Date().toISOString()
+  const profile = migrateProfile(profileInput, { now: new Date(completedAt) })
+  if (profile.completedDailyRunIds.includes(run.id) || profile.runHistory.some((memory) => memory.id === run.id)) {
+    return { profile, recorded: false, memory: null }
+  }
+
+  const date = isoDate(run.date, completedAt.slice(0, 10))
+  const nextStreak = profile.lastRunDate === null
+    ? 1
+    : profile.lastRunDate === date
+      ? profile.currentStreak
+      : dayDistance(profile.lastRunDate, date) === 1 ? profile.currentStreak + 1 : 1
+  const memory: RunMemory = {
+    id: run.id,
+    date,
+    score: count(run.score),
+    echo: count(run.echo),
+    outcome: 'survived',
+    deathCause: 'thread-survived',
+    config: run.config,
+    mutationUnlocked: null,
+    mutationAffected: null,
+    mutationDepth: 0,
+    completedAt,
+  }
+
+  profile.bestScore = Math.max(profile.bestScore, memory.score)
+  profile.totalRuns += 1
+  profile.totalEcho += memory.echo
+  profile.currentStreak = nextStreak
+  profile.lastRunDate = date
+  profile.runHistory = [memory, ...profile.runHistory].slice(0, MAX_RUN_HISTORY)
+  profile.completedDailyRunIds = [...profile.completedDailyRunIds, run.id]
+  profile.updatedAt = completedAt
+  return { profile, recorded: true, memory }
 }

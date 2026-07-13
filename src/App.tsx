@@ -30,10 +30,12 @@ import {
 import {
   loadProfile,
   recordCompletedRun,
+  recordSuccessfulRun,
   saveProfile,
   type MutationChange,
   type ThreadRunnerProfileV1,
 } from './domain/profile'
+import { advanceRunProgress } from './game/runProgress'
 import { localPlatform } from './platform/localPlatform'
 import type { CommunityResults, PlatformUser } from './platform/types'
 import { ThreadCat, type ThreadCatAwareness, type ThreadCatPresentation } from './character/ThreadCat'
@@ -654,6 +656,10 @@ function stageQaBoss(model: GameModel) {
 function updateModel(model: GameModel, rawDt: number) {
   const dt = Math.min(rawDt, 0.05)
   if (model.qaFrozen) return
+  if (model.dailyComplete) {
+    model.speed = 0
+    return
+  }
   if (model.mode === 'dying') model.deathSequenceMs += dt * 1000
   model.flash = Math.max(0, model.flash - dt * 1.85)
   model.shake = Math.max(0, model.shake - dt)
@@ -699,9 +705,14 @@ function updateModel(model: GameModel, rawDt: number) {
     return
   }
 
-  model.runElapsedSeconds += dt
-  const step = dt
-  model.speed = Math.min(18.8, 12.8 + model.distance * 0.008)
+  const runProgress = advanceRunProgress({
+    distance: model.distance,
+    elapsedSeconds: model.runElapsedSeconds,
+    deltaSeconds: dt,
+    dailyComplete: model.dailyComplete,
+  })
+  model.runElapsedSeconds = runProgress.elapsedSeconds
+  model.speed = runProgress.speed
   const distortionHazard = model.hazards.find((hazard) => gravityFieldAffectsPlayer(hazard, model.playerX, PLAYER_Z))
   model.distortion = THREE.MathUtils.damp(model.distortion, distortionHazard ? 1 : 0, 7, dt)
   if (distortionHazard?.motion.type === 'gravity_distortion') {
@@ -737,8 +748,8 @@ function updateModel(model: GameModel, rawDt: number) {
     }
   }
 
-  const travel = model.speed * step
-  model.distance += travel
+  const travel = runProgress.travel
+  model.distance = runProgress.distance
   captureDeathEchoSample(model.deathEchoRecorder, {
     elapsedSeconds: model.runElapsedSeconds,
     distance: model.distance,
@@ -1951,6 +1962,7 @@ function App() {
   const communityReturnView = useRef<AppView>('today')
   const memoryReturnView = useRef<'today' | 'reveal'>('today')
   const finalizedDeathEvent = useRef(0)
+  const finalizedSuccessEvent = useRef(0)
   const consumedAudioEvent = useRef(0)
   const [hud, setHud] = useState({
     echo: 0,
@@ -1970,6 +1982,7 @@ function App() {
     milestonePulse: 0,
     deathCause: model.deathCause,
     deathSequenceMs: 0,
+    dailyComplete: model.dailyComplete,
   })
 
   useEffect(() => {
@@ -2031,6 +2044,7 @@ function App() {
       milestonePulse: model.milestonePulse,
       deathCause: model.deathCause,
       deathSequenceMs: model.deathSequenceMs,
+      dailyComplete: model.dailyComplete,
     })
   }, [model])
 
@@ -2117,6 +2131,35 @@ function App() {
       setSelectedMutationId(result.mutationChanged.id)
     }
   }, [dailyConfig, hud.deathSequenceMs, model])
+
+  useEffect(() => {
+    if (!hud.dailyComplete) return
+    let successEvent: GameEvent | undefined
+    for (let index = model.events.length - 1; index >= 0; index -= 1) {
+      if (model.events[index].kind === 'boss_survived') {
+        successEvent = model.events[index]
+        break
+      }
+    }
+    if (!successEvent || successEvent.id <= finalizedSuccessEvent.current) return
+    const currentProfile = profileRef.current
+    const result = recordSuccessfulRun(currentProfile, {
+      id: `${dailyConfig.date}-${dailyConfig.seed}-survived`,
+      date: dailyConfig.date,
+      score: Math.floor(model.distance) + model.echo * 10 + model.nearMisses * 25,
+      echo: model.echoesCollected,
+      config: dailyConfig,
+      completedAt: new Date().toISOString(),
+    })
+    if (!result.recorded) {
+      finalizedSuccessEvent.current = successEvent.id
+      return
+    }
+    if (!saveProfile(result.profile)) return
+    finalizedSuccessEvent.current = successEvent.id
+    profileRef.current = result.profile
+    setProfile(result.profile)
+  }, [dailyConfig, hud.dailyComplete, model])
 
   useEffect(() => {
     if (hud.mode === 'dead' && model.deathMutationReady) setAppView('reveal')
@@ -2259,7 +2302,7 @@ function App() {
         return
       }
       const frames = Math.max(1, Math.round(ms / (1000 / 60)))
-      for (let i = 0; i < frames; i += 1) updateModel(model, 1 / 60)
+      for (let i = 0; i < frames && !model.dailyComplete; i += 1) updateModel(model, 1 / 60)
       publish()
     }
     window.render_game_to_text = () => JSON.stringify({
@@ -2368,6 +2411,7 @@ function App() {
         currentStreak: profile.currentStreak,
         mutations: profile.mutations.map((entry) => ({ id: entry.id, depth: entry.depth })),
         recentRunCount: profile.runHistory.length,
+        latestRunOutcome: profile.runHistory[0]?.outcome ?? null,
       },
       controls: 'Left/Right or A/D switch lanes; Space/Up/W jumps; R/Enter restarts after death; F toggles fullscreen.',
     })
@@ -2713,11 +2757,11 @@ function App() {
               {profile.runHistory.slice(0, 5).map((run) => (
                 <div key={run.id}>
                   <span>{formatRunDate(run.date)}</span>
-                  <strong>{run.deathCause.replaceAll('-', ' ')}</strong>
+                  <strong>{run.outcome === 'survived' ? 'THREAD SURVIVED' : run.deathCause.replaceAll('-', ' ')}</strong>
                   <small>{run.score} SCORE · {run.echo} ECHO{run.mutationAffected ? ` · DEPTH ${run.mutationDepth}` : ''}</small>
                 </div>
               ))}
-              {profile.runHistory.length === 0 && <p>No deaths recorded yet.</p>}
+              {profile.runHistory.length === 0 && <p>No runs remembered yet.</p>}
             </div>
             {latestRun && <p className="memory-caption">Today: {latestRun.config.curse} + {latestRun.config.trap} + {latestRun.config.mutation}. {latestRun.config.blessing} blessing active. Shaped by the thread; carried by you.</p>}
           </div>

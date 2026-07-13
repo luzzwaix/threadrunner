@@ -7,7 +7,14 @@ import {
   getTodayRunConfig,
   parseCommunityCommands,
 } from '../src/domain/dailyRun'
-import { createDefaultProfile, migrateProfile, recordCompletedRun } from '../src/domain/profile'
+import {
+  createDefaultProfile,
+  loadProfile,
+  migrateProfile,
+  recordCompletedRun,
+  recordSuccessfulRun,
+  saveProfile,
+} from '../src/domain/profile'
 import { runDirectorSelfTest } from '../src/game/director.selftest'
 import {
   gravityFieldAffectsPlayer,
@@ -27,6 +34,7 @@ import {
 } from '../src/effects/fracturePool'
 import { runDeathEchoSelfTest } from '../src/memory/deathEcho'
 import { runThreadCatRigSelfTest } from '../src/character/rig.selftest'
+import { advanceRunProgress } from '../src/game/runProgress'
 
 function testDirector() {
   const result = runDirectorSelfTest()
@@ -166,6 +174,7 @@ function testProfileDomain() {
   assert.equal(migrated.runHistory[0]?.config.blessing, 'wholesome')
   assert.equal(migrated.runHistory[0]?.config.seed, 'legacy-seed')
   assert.equal(migrated.runHistory[0]?.mutationAffected, null)
+  assert.equal(migrated.runHistory[0]?.outcome, 'death', 'legacy run memories must migrate as deaths')
 
   const migratedMutation = migrateProfile({
     mutations: [{
@@ -181,6 +190,91 @@ function testProfileDomain() {
   assert.equal(migratedMutation?.lastDeathCause, 'reply-wall')
   assert.equal(migratedMutation?.lastRunId, 'legacy-mutation')
   return 'idempotency / mutation depth / legacy config migration'
+}
+
+function testVictorySimulationFreeze() {
+  const completed = {
+    distance: 951.625,
+    elapsedSeconds: 72.4,
+    deltaSeconds: 1 / 60,
+    dailyComplete: true,
+  }
+  let snapshot = advanceRunProgress(completed)
+  for (let frame = 0; frame < 3_600; frame += 1) {
+    snapshot = advanceRunProgress({
+      distance: snapshot.distance,
+      elapsedSeconds: snapshot.elapsedSeconds,
+      deltaSeconds: 1 / 60,
+      dailyComplete: true,
+    })
+  }
+  assert.equal(snapshot.advanced, false)
+  assert.equal(snapshot.distance, completed.distance)
+  assert.equal(snapshot.elapsedSeconds, completed.elapsedSeconds)
+  assert.equal(snapshot.speed, 0)
+  assert.equal(snapshot.travel, 0)
+
+  const active = advanceRunProgress({ ...completed, dailyComplete: false })
+  assert.equal(active.advanced, true)
+  assert.ok(active.distance > completed.distance)
+  assert.ok(active.elapsedSeconds > completed.elapsedSeconds)
+  return '3,600 post-victory frames remain frozen / active frame advances'
+}
+
+function testSuccessfulRunPersistence() {
+  const storage = new MemoryStorage()
+  const config = getTodayRunConfig('2026-07-12')
+  const profile = createDefaultProfile(new Date('2026-07-12T10:00:00.000Z'))
+  const run = {
+    id: '2026-07-12-survived-42',
+    date: config.date,
+    score: 1_240,
+    echo: 16,
+    config,
+    completedAt: '2026-07-12T10:02:00.000Z',
+  }
+  const first = recordSuccessfulRun(profile, run)
+  assert.equal(first.recorded, true)
+  assert.equal(first.profile.totalRuns, 1)
+  assert.equal(first.profile.totalEcho, 16)
+  assert.equal(first.profile.bestScore, 1_240)
+  assert.equal(first.profile.currentStreak, 1)
+  assert.equal(first.profile.runHistory.length, 1)
+  assert.deepEqual(first.profile.completedDailyRunIds, [run.id])
+  assert.equal(first.memory?.outcome, 'survived')
+  assert.equal(first.memory?.deathCause, 'thread-survived')
+  assert.equal(first.memory?.mutationAffected, null)
+  assert.equal(first.memory?.mutationDepth, 0)
+  assert.equal(first.profile.mutations.length, 0, 'survival must not manufacture a death mutation')
+
+  const duplicate = recordSuccessfulRun(first.profile, run)
+  assert.equal(duplicate.recorded, false)
+  assert.equal(duplicate.memory, null)
+  assert.equal(duplicate.profile.totalRuns, 1)
+  assert.equal(duplicate.profile.totalEcho, 16)
+  assert.equal(duplicate.profile.runHistory.length, 1)
+
+  assert.equal(saveProfile(duplicate.profile, storage), true)
+  const reloaded = loadProfile(storage)
+  assert.equal(reloaded.totalRuns, 1)
+  assert.equal(reloaded.runHistory.length, 1)
+  assert.equal(reloaded.runHistory[0]?.outcome, 'survived')
+  assert.deepEqual(reloaded.completedDailyRunIds, [run.id])
+  assert.equal(reloaded.mutations.length, 0)
+
+  let retained = reloaded
+  for (let index = 0; index < 55; index += 1) {
+    retained = recordSuccessfulRun(retained, {
+      ...run,
+      id: `later-daily-run-${index}`,
+      completedAt: `2026-07-12T11:${String(index).padStart(2, '0')}:00.000Z`,
+    }).profile
+  }
+  assert.equal(retained.runHistory.some((memory) => memory.id === run.id), false, 'old run should leave capped history')
+  const afterEvictionReplay = recordSuccessfulRun(retained, run)
+  assert.equal(afterEvictionReplay.recorded, false, 'durable Daily Run ledger must outlive visible history')
+  assert.equal(afterEvictionReplay.profile.totalRuns, 56)
+  return 'success recorded once / reload + history eviction remain idempotent'
 }
 
 async function testPlatformFallback() {
@@ -254,6 +348,8 @@ const results = [
   ['collision', testCollisionFairness()],
   ['community', testCommunityDomain()],
   ['profile', testProfileDomain()],
+  ['victory freeze', testVictorySimulationFreeze()],
+  ['successful run', testSuccessfulRunPersistence()],
   ['platform', await testPlatformFallback()],
   ['run phases', testRunPhases()],
   ['boss director', testBossDirector()],
