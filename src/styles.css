@@ -893,8 +893,16 @@ button { font: inherit; }
   text-shadow: 0 3px 16px rgba(0,0,0,.86);
 }
 
-.death-title-stage { background: radial-gradient(circle at 50% 56%, rgba(98, 21, 105, .18), rgba(5, 4, 16, .24) 42%, rgba(5, 4, 16, .52)); }
-.death-title-stage h1 { animation: death-title-hit .42s .04s cubic-bezier(.12,.82,.2,1) both; }
+/* Title sits low so fracture / Echo Core remain the focal plane. */
+.death-title-stage {
+  justify-content: flex-end;
+  padding-bottom: clamp(48px, 9vh, 110px);
+  background: linear-gradient(0deg, rgba(5, 4, 16, .55) 0%, rgba(5, 4, 16, .12) 48%, transparent 72%);
+}
+.death-title-stage h1 {
+  font-size: clamp(36px, 5.6vw, 72px);
+  animation: death-title-hit .42s .04s cubic-bezier(.12,.82,.2,1) both;
+}
 
 .aftermath {
   background: radial-gradient(circle at 50% 60%, rgba(69, 25, 103, .2), rgba(5, 4, 16, .52) 42%, rgba(5, 4, 16, .82));

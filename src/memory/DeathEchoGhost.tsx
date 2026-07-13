@@ -47,31 +47,34 @@ export function DeathEcho({
   currentDistance,
   playerZ = 2.45,
   playbackLeadDistance = 6,
-  visualLeadDistance = 4.8,
+  visualLeadDistance = 5.4,
   baseY = 0.72,
-  color = '#70e9ff',
+  color: _color = '#70e9ff',
   enabled = true,
 }: DeathEchoProps) {
+  void _color
   const group = useRef<THREE.Group>(null)
   const body = useRef<THREE.InstancedMesh>(null)
   const previousX = useRef(0)
   const boxGeometry = useMemo(() => new THREE.BoxGeometry(1, 1, 1), [])
   const coreGeometry = useMemo(() => new THREE.IcosahedronGeometry(0.18, 1), [])
+  // Ghost body stays cooler/softer than the live cyan Thread Cat so it never
+  // competes as a second player or enemy silhouette.
   const bodyMaterial = useMemo(() => new THREE.MeshBasicMaterial({
-    color,
+    color: '#4a8fa8',
     transparent: true,
     opacity: 0,
     depthWrite: false,
     toneMapped: false,
     blending: THREE.NormalBlending,
-  }), [color])
+  }), [])
   const coreMaterial = useMemo(() => new THREE.MeshBasicMaterial({
-    color: '#d6fbff',
+    color: '#8fd8e8',
     transparent: true,
     opacity: 0,
     depthWrite: false,
     toneMapped: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   }), [])
 
   useLayoutEffect(() => {
@@ -125,9 +128,10 @@ export function DeathEcho({
     group.current.rotation.y = Math.sin(clock.elapsedTime * 1.7) * 0.025
     previousX.current = playback.playerX
 
-    const restrainedOpacity = playback.opacity * 0.18
+    // Keep ghost quieter than the live runner at all times.
+    const restrainedOpacity = playback.opacity * 0.14
     bodyMaterial.opacity = restrainedOpacity
-    coreMaterial.opacity = playback.opacity * (0.22 + Math.sin(clock.elapsedTime * 6) * 0.035)
+    coreMaterial.opacity = playback.opacity * (0.12 + Math.sin(clock.elapsedTime * 4.2) * 0.02)
   })
 
   return (

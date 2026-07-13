@@ -243,3 +243,19 @@ Current branch: `codex/final-completion-pass`. Starting commit: `b0b343bd4ce935f
 - The animation source lineage required its 61 animation type declarations, absent from `origin/main`; those declarations were restored unchanged so the committed animation-state and rig self-test compile. No gameplay, visual, platform, Devvit, or backend feature was added.
 - `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run check` passed. All 12 domain groups passed, including victory freeze, successful-run persistence, and authored Thread Cat rig animation checks. Production build remains 1,248.29 kB JavaScript / 353.50 kB gzip with the existing chunk-size warning.
 - Runtime limitation for this integration pass: the local Vite server started on port 5188, but the required in-app browser bridge was unavailable in this environment. Therefore normal-run, input, death/reconstruction, boss-completion freeze, Memory, and desktop/mobile visual QA were not re-executed or claimed for this pass; prior completion-pass browser evidence remains historical only.
+
+### Final character / game-feel pass - 2026-07-13
+- Branch `grok/final-character-gamefeel-pass` started from exact commit `946cf6246b3b8af6303403be381b2e397da91d1b` (`origin/integration/pre-grok-final`). Working tree clean; `npm run check` green before edits.
+- **Thread Cat model:** compact athletic proportions, thicker limbs, larger plantable paws with pads, stronger pelvis/chest connection, thicker neck, readable muzzle/brow/eyes, restrained ribbon, smaller inset Echo Core, integrated mutation housing. 26 bones, hitbox, and mutation IDs preserved. Gameplay scale 0.62 → 0.70 (visual root only).
+- **Authored animation:** stronger run plant/pass, clearer outside-leg lane push / receive, hip/chest opposition. Architecture (`advanceAnimationPlayback` / `samplePrimaryPose` / persistent playback) preserved; no root motion; input remains authoritative.
+- **Camera / feel:** slightly closer rear framing, faster follow damp, subtle takeoff/landing camera response, no constant shake/FOV thrash.
+- **Pacing:** phase distances retuned (~15.7s Calm / ~15.1s Pressure / ~14.3s Collapse / ~45s to boss / ~62.5s full with boss). Director spacing loosened early, authored 9-hazard teaching sequence before recovery cycles, compatible support combos only.
+- **Comment Gate obstacle:** rejected — `reply_wall` / `thread_split` already cover choose-open-lane.
+- **Phases:** Calm cool/sparse, Pressure warm/directional motion, Collapse structural fracture + broken lane rhythm (not purple→brighter purple). Fog/lighting/rails differentiate from paused screenshots.
+- **Boss:** safer cyan route language stronger; Gaze/Grab/Collapse geometry lowered and less wall-like; telegraphs quieter than active danger.
+- **Death:** hazards/pickups cleared on kill; softer flash; title delayed and lowered; intact cat yields earlier to fracture; reconstruction return slightly earlier; core smaller/less overpowering.
+- **Death Echo:** cooler quieter material, farther lead, lower opacity.
+- **Tests:** director self-test expanded to 8 seeds / 640 beats with full safe-path + opening grammar assertions. All 12 domain groups pass.
+- **Rendered QA:** 1280×720 and 390×844 puppeteer captures under `tmp/final-qa/before|after|mobile` covering Today, character views, lane/jump, Calm/Pressure/Collapse, boss intro/safe route/three attacks, collision/fracture/orbit/reconstruction/mutation/Memory. Continuous OBS video not recorded in this environment; sequence screenshots are the authoritative visual QA set.
+- **Build:** 1,267.00 kB JS / 358.37 kB gzip (+~0.9 kB gzip vs start); CSS 35.46 / 8.57. Existing chunk warning remains.
+- Honest remaining weaknesses: runtime-authored skinned mesh still faceted at extreme close-up; rear silhouette still compact rather than highly detailed; no continuous 60s video file in this pass; single-chunk bundle; Devvit untouched.

@@ -89,24 +89,26 @@ function useBossResources(): BossResources {
       commentLine: new THREE.MeshBasicMaterial({
         color: '#9e9bd7', transparent: true, opacity: 0.7,
       }),
+      // Telegraph: soft upcoming color — never solid collider-like.
       warning: new THREE.MeshBasicMaterial({
-        color: '#a64eff', transparent: true, opacity: 0.16,
+        color: '#b060ff', transparent: true, opacity: 0.1,
         depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       }),
       warningEdge: new THREE.MeshBasicMaterial({
-        color: '#d08aff', transparent: true, opacity: 0.5,
+        color: '#d9a0ff', transparent: true, opacity: 0.42,
         depthWrite: false, toneMapped: false,
       }),
+      // Safe: quiet cyan authority — consistent across all attacks.
       safe: new THREE.MeshBasicMaterial({
-        color: '#39d9eb', transparent: true, opacity: 0.055,
+        color: '#2ad8ec', transparent: true, opacity: 0.08,
         depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       }),
       safeEdge: new THREE.MeshBasicMaterial({
-        color: '#65edff', transparent: true, opacity: 0.54,
+        color: '#7cf4ff', transparent: true, opacity: 0.72,
         depthWrite: false, toneMapped: false,
       }),
       fracture: new THREE.MeshStandardMaterial({
-        color: '#7d273f', emissive: '#8e1539', emissiveIntensity: 0.94,
+        color: '#7d273f', emissive: '#8e1539', emissiveIntensity: 0.82,
         metalness: 0.28, roughness: 0.46,
       }),
     },
@@ -359,20 +361,29 @@ function GazeGeometry({
   active: boolean
   resources: BossResources
 }) {
+  // Gaze Sweep: thin vertical telegraph → solid column on activation. Never a full wall.
   return (
-    <group position={[LANE_CENTERS[lane], 0, playerZ - 5]}>
+    <group position={[LANE_CENTERS[lane], 0, playerZ - 5.5]}>
       <mesh
         geometry={resources.geometry.cylinder}
         material={resources.material.warningEdge}
-        position={[0, active ? 1.35 : 0.08, 0]}
-        scale={[active ? 0.1 : 0.045, active ? 2.7 : 0.08, active ? 0.1 : 0.045]}
+        position={[0, active ? 1.15 : 0.1, 0]}
+        scale={[active ? 0.09 : 0.038, active ? 2.2 : 0.1, active ? 0.09 : 0.038]}
       />
+      {!active && (
+        <mesh
+          geometry={resources.geometry.orb}
+          material={resources.material.warning}
+          position={[0, 0.04, 0]}
+          scale={[0.42, 0.02, 2.4]}
+        />
+      )}
       {active && (
         <mesh
           geometry={resources.geometry.orb}
           material={resources.material.warning}
           position={[0, 0.04, 0]}
-          scale={[0.72, 0.035, 3.8]}
+          scale={[0.58, 0.028, 3.2]}
         />
       )}
     </group>
@@ -390,16 +401,17 @@ function GrabGeometry({
   active: boolean
   resources: BossResources
 }) {
+  // Thread Grab: low arcs on telegraph; rise on activation. Keep height below cat torso.
   return (
-    <group position={[LANE_CENTERS[lane], 0, playerZ - 5]}>
-      {[-2.3, 0, 2.3].map((z, index) => (
+    <group position={[LANE_CENTERS[lane], 0, playerZ - 5.5]}>
+      {[-1.8, 0, 1.8].map((z, index) => (
         <mesh
           key={z}
           geometry={resources.geometry.grabArc}
           material={active ? resources.material.threadBright : resources.material.thread}
-          position={[0, active ? 0.7 + (index % 2) * 0.14 : 0.16, z]}
+          position={[0, active ? 0.55 + (index % 2) * 0.1 : 0.14, z]}
           rotation={[Math.PI / 2, index % 2 ? Math.PI : 0, 0]}
-          scale={[active ? 1 : 0.82, active ? 1 : 0.82, 1]}
+          scale={[active ? 0.92 : 0.72, active ? 0.92 : 0.72, 1]}
         />
       ))}
     </group>
@@ -417,25 +429,26 @@ function CollapseGeometry({
   active: boolean
   resources: BossResources
 }) {
+  // Collapse Pattern: low floor fractures — not tall red walls that hide the cat.
   const support = threat.source === 'support_hazard'
   return (
-    <group position={[LANE_CENTERS[threat.lane], 0, playerZ - 5]}>
-      {[-2.7, -0.9, 0.9, 2.7].map((z, index) => (
+    <group position={[LANE_CENTERS[threat.lane], 0, playerZ - 5.5]}>
+      {[-2.1, -0.7, 0.7, 2.1].map((z, index) => (
         <mesh
           key={z}
           geometry={support ? resources.geometry.chevron : resources.geometry.cube}
           material={support ? resources.material.threadBright : resources.material.fracture}
           position={[
-            index % 2 ? 0.3 : -0.3,
-            active ? 0.13 + (index % 2) * 0.07 : 0.045,
+            index % 2 ? 0.22 : -0.22,
+            active ? 0.1 + (index % 2) * 0.05 : 0.04,
             z,
           ]}
           rotation={support
             ? [-Math.PI / 2, 0, index % 2 ? 0.34 : -0.34]
-            : [0.05, index % 2 ? 0.12 : -0.12, index % 2 ? 0.13 : -0.13]}
+            : [0.05, index % 2 ? 0.1 : -0.1, index % 2 ? 0.1 : -0.1]}
           scale={support
-            ? [0.26, 0.5, 0.26]
-            : [0.7, active ? 0.18 : 0.06, 1.45]}
+            ? [0.22, 0.42, 0.22]
+            : [0.58, active ? 0.12 : 0.045, 1.15]}
         />
       ))}
     </group>
@@ -457,14 +470,15 @@ function LaneTelegraphs({
   const kind = frame.attack?.kind
 
   useFrame((state) => {
-    const pulse = 0.78 + Math.sin(state.clock.elapsedTime * (active ? 9 : 6)) * 0.22
+    // Safe stays calm/cyan; danger pulse is stronger only when active.
+    const pulse = 0.84 + Math.sin(state.clock.elapsedTime * (active ? 8 : 4.5)) * (active ? 0.16 : 0.08)
     const color = attackColor(kind)
     resources.material.warning.color.set(color)
     resources.material.warningEdge.color.set(color)
-    resources.material.warning.opacity = (active ? 0.26 : 0.11) * pulse
-    resources.material.warningEdge.opacity = (active ? 0.72 : 0.42) * pulse
-    resources.material.safe.opacity = active ? 0.05 : 0.035
-    resources.material.safeEdge.opacity = active ? 0.48 : 0.36
+    resources.material.warning.opacity = (active ? 0.2 : 0.08) * pulse
+    resources.material.warningEdge.opacity = (active ? 0.64 : 0.34) * pulse
+    resources.material.safe.opacity = active ? 0.07 : 0.09
+    resources.material.safeEdge.opacity = active ? 0.58 : 0.78
   })
 
   if (threats.length === 0 && safeLanes.length === 0) return null
@@ -479,24 +493,24 @@ function LaneTelegraphs({
             <mesh
               geometry={resources.geometry.cube}
               material={safe ? resources.material.safe : resources.material.warning}
-              position={[LANE_CENTERS[lane], 0.024, playerZ - 5]}
-              scale={[1.72, 0.018, 8.1]}
+              position={[LANE_CENTERS[lane], 0.022, playerZ - 5.2]}
+              scale={[safe ? 1.85 : 1.55, 0.016, safe ? 7.4 : 6.6]}
             />
             {[-0.78, 0.78].map((x) => (
               <mesh
                 key={x}
                 geometry={resources.geometry.cube}
                 material={safe ? resources.material.safeEdge : resources.material.warningEdge}
-                position={[LANE_CENTERS[lane] + x, 0.045, playerZ - 5]}
-                scale={[0.045, 0.025, 8]}
+                position={[LANE_CENTERS[lane] + x, 0.04, playerZ - 5.2]}
+                scale={[safe ? 0.055 : 0.04, 0.022, safe ? 7.2 : 6.4]}
               />
             ))}
-            {safe && [-2.4, 0, 2.4].map((z) => (
+            {safe && [-2.0, 0, 2.0].map((z) => (
               <mesh
                 key={z}
                 geometry={resources.geometry.chevron}
                 material={resources.material.safeEdge}
-                position={[LANE_CENTERS[lane], 0.055, playerZ - 5 + z]}
+                position={[LANE_CENTERS[lane], 0.06, playerZ - 5.2 + z]}
                 rotation={[-Math.PI / 2, 0, Math.PI]}
                 scale={[0.16, 0.34, 0.16]}
               />

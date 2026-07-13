@@ -115,20 +115,20 @@ export function ThreadCatFracture({
         <boxGeometry args={[1, 1, 1]} />
         <meshStandardMaterial
           color="#ffffff"
-          emissive="#273f5e"
-          emissiveIntensity={0.68}
-          roughness={0.52}
-          metalness={0.08}
+          emissive="#1a2a40"
+          emissiveIntensity={0.42}
+          roughness={0.58}
+          metalness={0.06}
           vertexColors
         />
       </instancedMesh>
       <mesh ref={coreRef} position={THREAD_CAT_CORE_POSITION} frustumCulled={false}>
-        <icosahedronGeometry args={[0.17, 2]} />
+        <icosahedronGeometry args={[0.14, 2]} />
         <meshStandardMaterial
           color="#c6ffff"
           emissive="#55e7f0"
-          emissiveIntensity={3.2}
-          roughness={0.22}
+          emissiveIntensity={2.4}
+          roughness={0.24}
           toneMapped={false}
         />
       </mesh>
