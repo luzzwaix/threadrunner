@@ -32,29 +32,31 @@ function qaRuntime(model: ThreadCatRuntime, pose: ThreadCatQaPose | null | undef
 export function ThreadCat({ model, presentation = 'run', selectedMutationId, playerZ, awareness }: ThreadCatProps) {
   const root = useRef<THREE.Group>(null)
   const playbackRef = useRef<AnimationPlaybackState>(createAnimationPlaybackState())
-  const query = import.meta.env.DEV ? new URLSearchParams(window.location.search) : null
-  const noGlow = Boolean(query?.has('threadcatNoGlow'))
-  const qaMode = Boolean(query?.has('qa'))
-  const qaYawValue = query?.get('threadcatYaw')
-  const qaYaw = qaYawValue == null ? Number.NaN : Number(qaYawValue)
+  const noGlow = import.meta.env.DEV && new URLSearchParams(window.location.search).has('threadcatNoGlow')
+  const qaMode = import.meta.env.DEV && new URLSearchParams(window.location.search).has('qa')
   const bodyMaterial = useMemo(() => new THREE.MeshStandardMaterial({
     name: 'ThreadCat_Body_Material',
     color: '#ffffff',
     vertexColors: true,
-    roughness: 0.74,
-    metalness: 0.025,
-    emissive: '#050a16',
-    emissiveIntensity: 0.025,
+    roughness: 0.66,
+    metalness: 0.06,
+    emissive: '#071124',
+    emissiveIntensity: 0.08,
   }), [])
-  const accentMaterial = useMemo(() => new THREE.MeshStandardMaterial({
-    name: noGlow ? 'ThreadCat_Accent_Material_NoGlow' : 'ThreadCat_Accent_Material',
-    color: '#ffffff',
-    vertexColors: true,
-    roughness: 0.44,
-    metalness: 0.035,
-    emissive: noGlow ? '#000000' : '#061216',
-    emissiveIntensity: noGlow ? 0 : 0.09,
-  }), [noGlow])
+  const accentMaterial = useMemo(() => noGlow
+    ? new THREE.MeshStandardMaterial({
+      name: 'ThreadCat_Accent_Material_NoGlow',
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: 0.48,
+      metalness: 0.02,
+    })
+    : new THREE.MeshBasicMaterial({
+      name: 'ThreadCat_Accent_Material',
+      color: '#ffffff',
+      vertexColors: true,
+      toneMapped: false,
+    }), [noGlow])
   const rig = useMemo(() => createThreadCatRig(
     bodyMaterial,
     accentMaterial,
@@ -86,7 +88,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
   useEffect(() => {
     const chest = rig.bones.chest
     chest.add(coreLight)
-    coreLight.position.set(0, -0.1, 0.405)
+    coreLight.position.set(0, -0.1, 0.49)
     return () => { chest.remove(coreLight) }
   }, [coreLight, rig])
 
@@ -131,10 +133,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
     root.current.rotation.x = showcase
       ? 0
       : metrics.deathProgress * 1.02 + (metrics.runWeight ? Math.sin(metrics.phase * 2) * 0.016 : 0) - restartRecovery * 0.1
-    if (qaMode && Number.isFinite(qaYaw)) {
-      root.current.rotation.y = qaYaw
-    }
-    else if (presentation === 'memory') {
+    if (presentation === 'memory') {
       const memoryYaw = selectedMutationId ? THREAD_CAT_MUTATION_SOCKETS[selectedMutationId].memoryYaw : 2.48
       root.current.rotation.y = THREE.MathUtils.damp(
         root.current.rotation.y,
@@ -151,7 +150,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
       baseScale * (1 - squash + airborneStretch),
       baseScale / Math.sqrt(1 + airborneStretch),
     )
-    bodyMaterial.emissiveIntensity = noGlow ? 0 : 0.025 + mutationPulse * 0.12 + runtimeModel.distortion * 0.025
+    bodyMaterial.emissiveIntensity = noGlow ? 0 : 0.08 + mutationPulse * 0.2 + runtimeModel.distortion * 0.035
     coreLight.intensity = noGlow ? 0 : 0.28 + pickup * 0.75 + mutationPulse * 1.1 + runtimeModel.shieldPulse * 0.42
     mutationFocusLight.intensity = noGlow || presentation !== 'memory' || !selectedMutationId
       ? 0

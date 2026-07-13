@@ -790,13 +790,13 @@ button { font: inherit; }
 .boss-intro {
   position: absolute;
   z-index: 5;
-  top: 21%;
+  top: 15%;
   left: 50%;
   width: min(620px, 90vw);
   transform: translateX(-50%);
   text-align: center;
   pointer-events: none;
-  animation: boss-title-in 2.2s cubic-bezier(.16,.84,.2,1) both;
+  transition: opacity .06s linear;
 }
 
 .boss-intro span {
@@ -815,6 +815,24 @@ button { font: inherit; }
   line-height: .88;
   letter-spacing: -.035em;
   text-shadow: 0 0 34px rgba(176, 83, 255, .36), 0 12px 34px rgba(0,0,0,.68);
+}
+
+.boss-intro p {
+  margin: 11px 0 7px;
+  color: #8ff4ff;
+  font-size: clamp(9px, 1vw, 12px);
+  font-weight: 900;
+  letter-spacing: .18em;
+  text-shadow: 0 0 16px rgba(86, 230, 255, .36);
+}
+
+.boss-intro-controls {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  color: rgba(236, 241, 255, .74);
+  font-size: 8px;
+  letter-spacing: .15em;
 }
 
 .completion-overlay {
@@ -849,12 +867,6 @@ button { font: inherit; }
 .completion-stats { display: flex; gap: 1px; margin-bottom: 20px; border-top: 1px solid rgba(109, 231, 250, .22); border-bottom: 1px solid rgba(109, 231, 250, .1); }
 .completion-stats span { min-width: 96px; padding: 11px 14px; color: #f2fbff; font-family: "Arial Narrow", Impact, sans-serif; font-size: 22px; font-weight: 800; }
 .completion-stats small { display: block; margin-bottom: 2px; color: rgba(157, 186, 212, .55); font-family: inherit; font-size: 6px; letter-spacing: .18em; }
-
-@keyframes boss-title-in {
-  0% { opacity: 0; transform: translate(-50%, 10px) scale(.96); }
-  14%, 72% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, -8px) scale(1.02); }
-}
 
 .death-overlay {
   position: absolute;
@@ -1297,24 +1309,26 @@ button { font: inherit; }
   .game-shell { min-height: 0; }
   .hud-top { padding: 18px; }
   .brand-mark { width: 36px; height: 36px; }
-  .modifier-panel { left: 18px; top: 42%; width: 150px; padding: 12px 0 10px 13px; }
-  .modifier-panel.is-boss {
+  .modifier-panel {
+    left: 18px;
     top: 94px;
     width: auto;
     padding: 7px 10px;
     transform: none;
     background: rgba(10, 10, 29, .7);
   }
-  .modifier-panel.is-boss::before,
-  .modifier-panel.is-boss > .eyebrow,
-  .modifier-panel.is-boss .modifier-title { display: none; }
-  .modifier-panel.is-boss .modifier-row { flex-wrap: nowrap; gap: 9px; margin-top: 0; }
+  .modifier-panel::before,
+  .modifier-panel > .eyebrow,
+  .modifier-panel .modifier-title { display: none; }
+  .modifier-panel .modifier-row { flex-wrap: nowrap; gap: 9px; margin-top: 0; }
   .modifier-title { font-size: 18px; }
   .modifier-row span { font-size: 7px; }
   .run-status { right: 18px; }
   .boss-status { top: 132px; width: 48vw; }
-  .boss-intro { top: 24%; }
-  .boss-intro h2 { font-size: 38px; }
+  .boss-intro { top: 15%; width: 92vw; }
+  .boss-intro h2 { font-size: 32px; }
+  .boss-intro p { margin-top: 8px; font-size: 8px; }
+  .boss-intro-controls { gap: 12px; font-size: 7px; }
   .completion-overlay { padding: 18px; }
   .completion-overlay h1 { font-size: 64px; }
   .completion-stats span { min-width: 82px; padding: 10px 8px; font-size: 20px; }

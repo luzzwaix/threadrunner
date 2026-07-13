@@ -7,6 +7,11 @@ import {
 } from '../game/director'
 
 export const BOSS_ATTACK_KINDS = ['gaze_sweep', 'thread_grab', 'collapse_pattern'] as const
+export const BOSS_INTRO_SECONDS = 1.65
+export const BOSS_MIN_WARNING_SECONDS = 0.9
+export const BOSS_WINDOW_PREVIEW_SECONDS = 0.92
+export const BOSS_MIN_LANE_RESPONSE_SECONDS = 1.2
+export const BOSS_SURVIVAL_SECONDS = 17.4
 
 export type BossAttackKind = (typeof BOSS_ATTACK_KINDS)[number]
 export type BossEncounterStatus = 'running' | 'survived' | 'failed'
@@ -202,18 +207,20 @@ function makeAttack(
 
 /**
  * Produces the complete 17.4 second survival encounter. Attack order is fixed
- * for learnability while lane direction, grabs, and support family are seeded.
+ * for learnability while grabs, collapse lanes, and support family are seeded.
+ * The opening gaze is deliberately a one-rule teaching beat: reach and hold
+ * the cyan centre lane while the magenta outer lanes activate.
  */
 export function createWatchingThreadBossPlan(seed: string | number): BossEncounterPlan {
   const seedText = String(seed)
   const cursor: RandomCursor = { state: hashSeed(`${seedText}:watching-thread:v1`) }
-  const introSeconds = 2.3
+  const introSeconds = BOSS_INTRO_SECONDS
 
-  const gazeSafeRoute: Lane[] = random(cursor) < 0.5 ? [0, 1, 2] : [2, 1, 0]
+  const gazeSafeRoute: Lane[] = [1, 1, 1]
   const gazeStart = introSeconds
-  const gazeTelegraph = 1.05
+  const gazeTelegraph = 1.2
   const gazeActiveStart = gazeStart + gazeTelegraph
-  const gazeWindowSeconds = 0.82
+  const gazeWindowSeconds = 1.2
   const gazeWindows = gazeSafeRoute.map((safeLane, index) => makeWindow(
     'gaze_sweep',
     index,
@@ -228,7 +235,7 @@ export function createWatchingThreadBossPlan(seed: string | number): BossEncount
     gazeStart,
     gazeTelegraph,
     gazeWindowSeconds * gazeWindows.length,
-    0.54,
+    0.45,
     gazeWindows,
   )
 
@@ -252,7 +259,7 @@ export function createWatchingThreadBossPlan(seed: string | number): BossEncount
     grabStart,
     grabTelegraph,
     grabWindowSeconds * grabWindows.length,
-    0.7,
+    0.55,
     grabWindows,
   )
 
@@ -266,7 +273,7 @@ export function createWatchingThreadBossPlan(seed: string | number): BossEncount
   const collapseStart = grab.endSeconds
   const collapseTelegraph = 1.05
   const collapseActiveStart = collapseStart + collapseTelegraph
-  const collapseWindowSeconds = 1.18
+  const collapseWindowSeconds = 1.2
   const collapseWindows = collapseSafeRoute.map((safeLane, index) => {
     const blocked = clearLanes([safeLane])
     const fractureLane = blocked[index % blocked.length] as Lane
@@ -289,7 +296,7 @@ export function createWatchingThreadBossPlan(seed: string | number): BossEncount
     collapseStart,
     collapseTelegraph,
     collapseWindowSeconds * collapseWindows.length,
-    0.86,
+    0.4,
     collapseWindows,
     supportHazardKind,
   )
@@ -451,8 +458,11 @@ export function validateBossPlan(plan: BossEncounterPlan): string[] {
   if (plan.attacks.map((attack) => attack.kind).join(',') !== BOSS_ATTACK_KINDS.join(',')) {
     problems.push('attack order must be gaze, grab, collapse')
   }
-  if (plan.survivalAtSeconds < 15 || plan.survivalAtSeconds > 20) {
-    problems.push('encounter duration must stay within 15-20 seconds')
+  if (plan.introSeconds < 1.4 || plan.introSeconds > 1.8) {
+    problems.push('boss introduction must stay within 1.4-1.8 seconds')
+  }
+  if (plan.survivalAtSeconds !== BOSS_SURVIVAL_SECONDS) {
+    problems.push(`encounter duration must remain ${BOSS_SURVIVAL_SECONDS} seconds`)
   }
 
   let previousEnd = plan.introSeconds
@@ -460,12 +470,15 @@ export function validateBossPlan(plan: BossEncounterPlan): string[] {
   for (const attack of plan.attacks) {
     if (attack.startSeconds !== previousEnd) problems.push(`${attack.id} does not follow the previous stage`)
     if (attack.activeStartSeconds <= attack.startSeconds) problems.push(`${attack.id} has no telegraph`)
+    if (attack.telegraphSeconds < BOSS_MIN_WARNING_SECONDS) {
+      problems.push(`${attack.id} warning is shorter than ${BOSS_MIN_WARNING_SECONDS} seconds`)
+    }
     if (attack.activeEndSeconds <= attack.activeStartSeconds) problems.push(`${attack.id} has no active time`)
     if (attack.endSeconds <= attack.activeEndSeconds) problems.push(`${attack.id} has no recovery time`)
     if (attack.windows.length === 0) problems.push(`${attack.id} has no danger windows`)
     if (attack.safeRoute.length !== attack.windows.length) problems.push(`${attack.id} safe route is incomplete`)
 
-    for (const window of attack.windows) {
+    for (const [windowIndex, window] of attack.windows.entries()) {
       const uniqueBlocked = [...new Set(window.blockedLanes)]
       const expectedSafe = clearLanes(uniqueBlocked)
       if (!Number.isFinite(window.startSeconds) || !Number.isFinite(window.endSeconds)) {
@@ -475,6 +488,9 @@ export function validateBossPlan(plan: BossEncounterPlan): string[] {
         problems.push(`${window.id} falls outside its active attack`)
       }
       if (window.endSeconds <= window.startSeconds) problems.push(`${window.id} has no duration`)
+      if (window.endSeconds - window.startSeconds + 0.001 < BOSS_MIN_LANE_RESPONSE_SECONDS) {
+        problems.push(`${window.id} is shorter than the minimum lane response window`)
+      }
       if (uniqueBlocked.length !== window.blockedLanes.length) problems.push(`${window.id} repeats a blocked lane`)
       if (uniqueBlocked.length === 0 || uniqueBlocked.length > 2) problems.push(`${window.id} has an illegal blocked-lane count`)
       if (expectedSafe.length === 0) problems.push(`${window.id} has no safe solution`)
@@ -487,6 +503,17 @@ export function validateBossPlan(plan: BossEncounterPlan): string[] {
         problems.push(`${window.id} demands an outer-to-outer lane cut`)
       }
       if (safeLane !== undefined) previousSafeLane = safeLane
+
+      const nextWindow = attack.windows[windowIndex + 1]
+      const nextSafeLane = nextWindow?.safeLanes[0]
+      if (
+        safeLane !== undefined
+        && nextSafeLane !== undefined
+        && safeLane !== nextSafeLane
+        && window.endSeconds - window.startSeconds + 0.001 < BOSS_WINDOW_PREVIEW_SECONDS
+      ) {
+        problems.push(`${window.id} cannot preview its next safe lane in time`)
+      }
     }
     previousEnd = attack.endSeconds
   }
@@ -496,5 +523,12 @@ export function validateBossPlan(plan: BossEncounterPlan): string[] {
     problems.push('survival boundary does not end the finale')
   }
   if (plan.attacks[2].supportHazardKind === null) problems.push('collapse has no support hazard family')
+  const opening = plan.attacks[0]
+  if (opening.windows.some((window) => window.safeLanes.join(',') !== '1')) {
+    problems.push('opening gaze must teach one stable centre safe lane')
+  }
+  if (opening.windows.some((window) => window.laneThreats.some((threat) => threat.jumpClearable))) {
+    problems.push('opening gaze must not combine lane choice with jumping')
+  }
   return problems
 }

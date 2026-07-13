@@ -10,6 +10,7 @@ import type { ThreadCatBones } from './rig'
 import type {
   AnimationPlaybackState,
   AnimationStateSnapshot,
+  PoseMap,
   ThreadCatAwareness,
   ThreadCatPresentation,
   ThreadCatRuntime,
@@ -30,6 +31,18 @@ function dampRotation(
     damp(bone.rotation.y, target[1], smoothing, dt),
     damp(bone.rotation.z, target[2], smoothing, dt),
   )
+}
+
+function captureDisplayedPrimaryPose(bones: ThreadCatBones): PoseMap {
+  const displayed: PoseMap = {}
+  for (const name of PRIMARY_BONES) {
+    const bone = bones[name]
+    displayed[name] = {
+      rotation: [bone.rotation.x, bone.rotation.y, bone.rotation.z],
+      positionY: name === 'pelvis' ? bone.position.y : undefined,
+    }
+  }
+  return displayed
 }
 
 export type ThreadCatActionMetrics = {
@@ -64,19 +77,52 @@ export function applyThreadCatPose(
   awareness?: ThreadCatAwareness | null,
   playback: AnimationPlaybackState = createAnimationPlaybackState(),
 ): ThreadCatActionMetrics {
+  const activeDirection = playback.activeId === 'laneLeft'
+    ? -1
+    : playback.activeId === 'laneRight'
+      ? 1
+      : 0
+  const reversingLane = activeDirection !== 0
+    && model.switchDirection !== 0
+    && model.switchDirection !== activeDirection
+    && model.switchPulse > 0.2
+  if (reversingLane) {
+    // Rebase from what is actually displayed, not the ahead-of-damping target.
+    // Authoritative playerX/laneV continue uninterrupted in the controller.
+    playback.lastSampledPose = captureDisplayedPrimaryPose(bones)
+  }
+
   const snapshot = advanceAnimationPlayback(model, presentation, playback, dt)
   const primaryPose = samplePrimaryPose(snapshot, playback)
   const showcase = presentation !== 'run'
   const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.05)) : 0.016
+  const primarySmoothing = snapshot.id === 'jumpAnticipation'
+    ? 46
+    : snapshot.id === 'jumpLand'
+      ? 42
+      : snapshot.id === 'laneLeft' || snapshot.id === 'laneRight'
+        ? 34
+        : snapshot.id.startsWith('jump')
+          ? 34
+          : snapshot.id === 'run'
+            ? 30
+            : 28
+  const pelvisSmoothing = snapshot.id === 'jumpAnticipation'
+    ? 44
+    : snapshot.id === 'jumpLand'
+      ? 40
+      : snapshot.id === 'laneLeft' || snapshot.id === 'laneRight'
+        ? 32
+        : 26
 
   // Primary authored body — one write per bone.
   for (const name of PRIMARY_BONES) {
     const bonePose = primaryPose[name as PrimaryBoneName]
     if (!bonePose) continue
     const bone = bones[name]
-    dampRotation(bone, bonePose.rotation, 28, safeDt)
+    dampRotation(bone, bonePose.rotation, primarySmoothing, safeDt)
     if (name === 'pelvis' && bonePose.positionY !== undefined) {
-      bone.position.y = damp(bone.position.y, bonePose.positionY, 24, safeDt)
+      bone.position.y = damp(bone.position.y, bonePose.positionY, pelvisSmoothing, safeDt)
     }
   }
 

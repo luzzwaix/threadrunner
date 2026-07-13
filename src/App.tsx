@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Float, RoundedBox, Sparkles } from '@react-three/drei'
+import { Float, RoundedBox } from '@react-three/drei'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { threadRunnerAudio, type AudioCue } from './audio/audio'
@@ -705,6 +705,7 @@ function updateModel(model: GameModel, rawDt: number) {
     return
   }
 
+  const bossIntroSlowdown = model.bossStarted && model.bossState.elapsedSeconds < model.bossPlan.introSeconds ? 0.28 : 1
   const runProgress = advanceRunProgress({
     distance: model.distance,
     elapsedSeconds: model.runElapsedSeconds,
@@ -748,8 +749,8 @@ function updateModel(model: GameModel, rawDt: number) {
     }
   }
 
-  const travel = runProgress.travel
-  model.distance = runProgress.distance
+  const travel = runProgress.travel * bossIntroSlowdown
+  model.distance += travel
   captureDeathEchoSample(model.deathEchoRecorder, {
     elapsedSeconds: model.runElapsedSeconds,
     distance: model.distance,
@@ -1031,8 +1032,18 @@ function TunnelArchitecture() {
   )
 }
 
-function hazardThemeColor(hazard: Hazard) {
-  return hazard.theme === 'cats' ? '#ffb04f' : hazard.theme === 'drama' ? '#ff315f' : '#a950ff'
+type HazardVisualFamily = 'low' | 'tall' | 'timed'
+
+function hazardVisualFamily(hazard: Hazard): HazardVisualFamily {
+  if (hazard.kind === 'yarn_ball' || hazard.kind === 'laser_sweep') return 'low'
+  if (hazard.kind === 'reply_wall' || hazard.kind === 'thread_split' || hazard.kind === 'cat_pounce') return 'tall'
+  return 'timed'
+}
+
+function hazardWarningColor(family: HazardVisualFamily) {
+  if (family === 'low') return '#ffad52'
+  if (family === 'tall') return '#ff315f'
+  return '#b65cff'
 }
 
 function HazardTelegraph({ hazard }: { hazard: Hazard }) {
@@ -1048,26 +1059,55 @@ function HazardTelegraph({ hazard }: { hazard: Hazard }) {
     : hazard.motion.type === 'crouch_pounce'
       ? [...new Set([hazard.motion.fromLane, hazard.motion.landingLane])]
       : [...hazard.blockedLanes]
+  const family = hazardVisualFamily(hazard)
+  const warningColor = hazardWarningColor(family)
+  const warningOpacity = hazard.warned ? 0.9 : 0.24
   return (
     <group ref={root}>
       {lanes.map((lane) => (
         <group key={lane} position={[LANES[lane], 0, 0]}>
-          <mesh position={[0, 0.022, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[1.5, 2.45]} />
-            <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.13 : 0.055} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
-          </mesh>
-          {[-0.7, 0, 0.7].map((z, index) => (
-            <mesh key={z} position={[0, 0.047, z]} rotation={[-Math.PI / 2, 0, Math.PI]} scale={[1, 1 + index * 0.08, 1]}>
-              <coneGeometry args={[0.2, 0.46, 3]} />
-              <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.92 - index * 0.14 : 0.3} depthWrite={false} toneMapped={false} />
-            </mesh>
-          ))}
-          {[-0.72, 0.72].map((x) => (
-            <mesh key={x} position={[x, 0.052, 0]}>
-              <boxGeometry args={[0.035, 0.025, 2.4]} />
-              <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={hazard.warned ? 0.68 : 0.22} toneMapped={false} />
-            </mesh>
-          ))}
+          {family === 'low' && (
+            <group>
+              <mesh position={[0, 0.065, 0.18]}>
+                <boxGeometry args={[1.62, 0.07, 0.2]} />
+                <meshBasicMaterial color={warningColor} transparent opacity={warningOpacity} toneMapped={false} />
+              </mesh>
+              {[-0.58, 0.58].map((z) => (
+                <mesh key={z} position={[0, 0.042, z]}>
+                  <boxGeometry args={[1.1, 0.025, 0.055]} />
+                  <meshBasicMaterial color={warningColor} transparent opacity={warningOpacity * 0.58} toneMapped={false} />
+                </mesh>
+              ))}
+            </group>
+          )}
+          {family === 'tall' && (
+            <group>
+              {[-0.7, 0.7].map((x) => (
+                <mesh key={x} position={[x, 0.68, 0]}>
+                  <boxGeometry args={[0.055, 1.34, 0.07]} />
+                  <meshBasicMaterial color={warningColor} transparent opacity={warningOpacity} toneMapped={false} />
+                </mesh>
+              ))}
+              <mesh position={[0, 1.34, 0]}>
+                <boxGeometry args={[1.46, 0.055, 0.07]} />
+                <meshBasicMaterial color={warningColor} transparent opacity={warningOpacity} toneMapped={false} />
+              </mesh>
+            </group>
+          )}
+          {family === 'timed' && (
+            <group position={[0, 0.045, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <mesh>
+                <ringGeometry args={[0.45, 0.57, 20]} />
+                <meshBasicMaterial color={warningColor} transparent opacity={warningOpacity * 0.72} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+              </mesh>
+              {[0, Math.PI / 2, Math.PI, Math.PI * 1.5].map((rotation) => (
+                <mesh key={rotation} position={[Math.cos(rotation) * 0.78, Math.sin(rotation) * 0.78, 0]} rotation={[0, 0, rotation]}>
+                  <boxGeometry args={[0.3, 0.045, 0.025]} />
+                  <meshBasicMaterial color={warningColor} transparent opacity={warningOpacity} toneMapped={false} />
+                </mesh>
+              ))}
+            </group>
+          )}
         </group>
       ))}
       {(hazard.motion.type === 'roll_lane_change' || hazard.motion.type === 'crouch_pounce') && (
@@ -1077,7 +1117,7 @@ function HazardTelegraph({ hazard }: { hazard: Hazard }) {
           scale={[1.4, 1, 1]}
         >
           <coneGeometry args={[0.19, 0.5, 3]} />
-          <meshBasicMaterial color={hazardThemeColor(hazard)} transparent opacity={0.92} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial color={warningColor} transparent opacity={0.92} depthWrite={false} toneMapped={false} />
         </mesh>
       )}
     </group>
@@ -1824,7 +1864,7 @@ function GameScene({
       <pointLight position={[0, 3.2, 5.8]} color="#c7faff" intensity={4.2} distance={10} />
       <CameraRig model={model} presentation={presentation} />
       <Road model={model} />
-      <TunnelArchitecture />
+      {presentation !== 'run' && <TunnelArchitecture />}
       {presentation === 'run' && <PhaseEnvironment snapshot={phaseSnapshot} distance={model.distance} />}
       {presentation === 'run' && (
         <WatchingThreadBoss frame={bossFrame} playerZ={PLAYER_Z} visible={model.bossStarted} />
@@ -1860,7 +1900,6 @@ function GameScene({
         />
       )}
       <ImpactEffects model={model} />
-      {presentation === 'run' && <Sparkles count={18} scale={[9, 5, 58]} position={[0, 2.6, -30]} size={1.25} speed={0.18} color="#6adff5" opacity={0.3} />}
     </>
   )
 }
@@ -2443,6 +2482,13 @@ function App() {
   const pixelRatioCap = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1.4 : 1.65
   const phaseSnapshot = getRunPhaseSnapshot(model.phasePlan, model.distance)
   const bossFrame = getBossFrame(model.bossPlan, model.bossState)
+  const bossIntroOpacity = bossFrame.stage === 'intro'
+    ? Math.max(0, Math.min(
+      1,
+      bossFrame.elapsedSeconds / 0.14,
+      (model.bossPlan.introSeconds - bossFrame.elapsedSeconds) / 0.2,
+    ))
+    : 0
 
   return (
     <main
@@ -2652,9 +2698,11 @@ function App() {
       )}
 
       {appView === 'playing' && model.bossStarted && bossFrame.stage === 'intro' && (
-        <section className="boss-intro" aria-label="Boss encounter">
+        <section className="boss-intro" aria-label="Boss encounter" style={{ opacity: bossIntroOpacity }}>
           <span>DAILY THREAD // FINAL PRESSURE</span>
           <h2>THE WATCHING THREAD</h2>
+          <p>FOLLOW THE OPEN LANE</p>
+          <div className="boss-intro-controls"><b>MOVE ← →</b><b>JUMP ↑ / SPACE</b></div>
         </section>
       )}
 

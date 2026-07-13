@@ -9,6 +9,7 @@ import type {
   BossFrame,
   BossLaneThreat,
 } from './bossDirector'
+import { BOSS_WINDOW_PREVIEW_SECONDS } from './bossDirector'
 
 export interface WatchingThreadBossProps {
   frame: BossFrame
@@ -22,7 +23,6 @@ interface BossResources {
     cube: THREE.BoxGeometry
     cylinder: THREE.CylinderGeometry
     outerLoop: THREE.TorusGeometry
-    innerLoop: THREE.TorusGeometry
     grabArc: THREE.TorusGeometry
     chevron: THREE.ConeGeometry
   }
@@ -43,6 +43,7 @@ interface BossResources {
 }
 
 const ALL_LANES: readonly Lane[] = [0, 1, 2]
+const COMMENT_FRAGMENT_COUNT = 6
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
@@ -60,7 +61,6 @@ function useBossResources(): BossResources {
       cube: new THREE.BoxGeometry(1, 1, 1),
       cylinder: new THREE.CylinderGeometry(1, 1, 1, 8, 1),
       outerLoop: new THREE.TorusGeometry(3.3, 0.12, 8, 48),
-      innerLoop: new THREE.TorusGeometry(2.2, 0.09, 7, 40),
       grabArc: new THREE.TorusGeometry(0.68, 0.105, 7, 22, Math.PI * 1.42),
       chevron: new THREE.ConeGeometry(1, 1, 3),
     },
@@ -83,26 +83,26 @@ function useBossResources(): BossResources {
       }),
       pupil: new THREE.MeshBasicMaterial({ color: '#080516', toneMapped: false }),
       comment: new THREE.MeshStandardMaterial({
-        color: '#292653', emissive: '#161f53', emissiveIntensity: 0.54,
+        color: '#252346', emissive: '#13193f', emissiveIntensity: 0.34,
         metalness: 0.38, roughness: 0.43,
       }),
       commentLine: new THREE.MeshBasicMaterial({
-        color: '#9e9bd7', transparent: true, opacity: 0.7,
+        color: '#9e9bd7', transparent: true, opacity: 0.44,
       }),
       warning: new THREE.MeshBasicMaterial({
-        color: '#a64eff', transparent: true, opacity: 0.16,
+        color: '#ff3f8e', transparent: true, opacity: 0.12,
         depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       }),
       warningEdge: new THREE.MeshBasicMaterial({
-        color: '#d08aff', transparent: true, opacity: 0.5,
+        color: '#ff77aa', transparent: true, opacity: 0.62,
         depthWrite: false, toneMapped: false,
       }),
       safe: new THREE.MeshBasicMaterial({
-        color: '#39d9eb', transparent: true, opacity: 0.055,
+        color: '#55e8f5', transparent: true, opacity: 0.08,
         depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       }),
       safeEdge: new THREE.MeshBasicMaterial({
-        color: '#65edff', transparent: true, opacity: 0.54,
+        color: '#d9fbff', transparent: true, opacity: 0.78,
         depthWrite: false, toneMapped: false,
       }),
       fracture: new THREE.MeshStandardMaterial({
@@ -122,8 +122,8 @@ function useBossResources(): BossResources {
 
 function attackColor(kind: BossAttackKind | undefined): THREE.ColorRepresentation {
   if (kind === 'thread_grab') return '#ff486f'
-  if (kind === 'collapse_pattern') return '#ff8358'
-  return '#b45cff'
+  if (kind === 'collapse_pattern') return '#ff6559'
+  return '#ff3f8e'
 }
 
 function telegraphThreats(frame: BossFrame): readonly BossLaneThreat[] {
@@ -145,12 +145,12 @@ function CommentFragment({
   index: number
   resources: BossResources
 }) {
-  const angle = (index / 10) * Math.PI * 2
-  const radiusX = 4.05 + (index % 3) * 0.25
-  const radiusY = 2.55 + (index % 2) * 0.18
+  const angle = (index / COMMENT_FRAGMENT_COUNT) * Math.PI * 2
+  const radiusX = 4.2 + (index % 2) * 0.18
+  const radiusY = 2.65 + (index % 2) * 0.12
   const x = Math.cos(angle) * radiusX
   const y = Math.sin(angle) * radiusY
-  const width = 0.9 + (index % 3) * 0.26
+  const width = 0.82 + (index % 3) * 0.2
   return (
     <group position={[x, y, index % 2 ? -0.18 : 0.2]} rotation={[0, 0, angle + Math.PI / 2]}>
       <mesh geometry={resources.geometry.cube} material={resources.material.comment} scale={[width, 0.42, 0.15]} />
@@ -183,7 +183,7 @@ function WatchingEntity({
   const shell = useRef<THREE.Mesh>(null)
   const iris = useRef<THREE.Mesh>(null)
   const pupil = useRef<THREE.Mesh>(null)
-  const loops = useRef<(THREE.Mesh | null)[]>([])
+  const loop = useRef<THREE.Mesh>(null)
   const fragments = useRef<THREE.Group>(null)
   const ribs = useRef<THREE.Group>(null)
 
@@ -216,14 +216,13 @@ function WatchingEntity({
       dt,
     )
 
-    loops.current.forEach((loop, index) => {
-      if (!loop) return
-      const direction = index % 2 === 0 ? 1 : -1
-      loop.rotation.z = time * (0.055 + index * 0.025) * direction
-      loop.rotation.y = Math.sin(time * 0.35 + index) * 0.08 + collapse * direction * 0.08
-      const loopPulse = 1 + Math.sin(time * (2.1 + index * 0.35)) * 0.014 + telegraph * 0.025
-      loop.scale.setScalar(loopPulse)
-    })
+    if (loop.current) {
+      const presentationRate = frame.stage === 'intro' ? 0.22 : 1
+      loop.current.rotation.z += dt * 0.075 * presentationRate
+      loop.current.rotation.y = Math.sin(time * 0.35) * 0.055 + collapse * 0.06
+      const loopPulse = 1 + Math.sin(time * 2.1) * 0.012 + telegraph * 0.018
+      loop.current.scale.setScalar(loopPulse)
+    }
 
     const firstBlockedLane = (frame.stage === 'telegraph'
       ? frame.attack?.windows[0]?.blockedLanes[0]
@@ -248,8 +247,8 @@ function WatchingEntity({
     iris.current.scale.x = eyePulse
     iris.current.scale.z = eyePulse
 
-    fragments.current.rotation.z = time * (0.025 + collapse * 0.06)
-    const fragmentScale = 0.82 + intro * 0.18 + collapse * 0.08
+    fragments.current.rotation.z += dt * (frame.stage === 'intro' ? 0.008 : 0.025 + collapse * 0.04)
+    const fragmentScale = 0.74 + intro * 0.14 + collapse * 0.05
     fragments.current.scale.setScalar(fragmentScale)
     ribs.current.rotation.z = Math.sin(time * 0.7) * 0.012 + collapse * Math.sin(time * 11) * 0.012
     resources.material.iris.emissiveIntensity = THREE.MathUtils.damp(
@@ -280,40 +279,17 @@ function WatchingEntity({
               rotation={[0, 0, side * -0.28]}
               scale={[0.16, 5.2, 0.16]}
             />
-            <mesh
-              geometry={resources.geometry.cylinder}
-              material={resources.material.threadBright}
-              position={[side * 3.6, 2.05, 0.1]}
-              rotation={[0, 0, side * 0.84]}
-              scale={[0.075, 3.5, 0.075]}
-            />
           </group>
         ))}
       </group>
 
       <mesh
-        ref={(node) => { loops.current[0] = node }}
-        geometry={resources.geometry.outerLoop}
-        material={resources.material.thread}
-        position={[0, 4.65, -0.35]}
-        scale={[1.18, 0.77, 1]}
-        rotation={[0.08, 0, 0.08]}
-      />
-      <mesh
-        ref={(node) => { loops.current[1] = node }}
+        ref={loop}
         geometry={resources.geometry.outerLoop}
         material={resources.material.threadBright}
-        position={[0, 4.65, -0.1]}
-        scale={[1.04, 0.7, 1]}
-        rotation={[-0.06, 0.12, -0.1]}
-      />
-      <mesh
-        ref={(node) => { loops.current[2] = node }}
-        geometry={resources.geometry.innerLoop}
-        material={resources.material.thread}
-        position={[0, 4.65, 0.12]}
-        scale={[1.28, 0.72, 1]}
-        rotation={[0.02, -0.16, 0.04]}
+        position={[0, 4.65, -0.35]}
+        scale={[1.2, 0.79, 1]}
+        rotation={[0.08, 0, 0.08]}
       />
 
       <mesh
@@ -321,7 +297,7 @@ function WatchingEntity({
         geometry={resources.geometry.orb}
         material={resources.material.shell}
         position={[0, 4.65, 0.12]}
-        scale={[3.05, 1.34, 0.62]}
+        scale={[3.18, 1.42, 0.66]}
         castShadow
       />
       <mesh
@@ -329,7 +305,7 @@ function WatchingEntity({
         geometry={resources.geometry.orb}
         material={resources.material.iris}
         position={[0, 4.65, 0.72]}
-        scale={[1.08, 1.04, 0.3]}
+        scale={[1.16, 1.08, 0.3]}
       />
       <mesh
         ref={pupil}
@@ -340,7 +316,7 @@ function WatchingEntity({
       />
 
       <group ref={fragments} position={[0, 4.65, 0]}>
-        {Array.from({ length: 10 }, (_, index) => (
+        {Array.from({ length: COMMENT_FRAGMENT_COUNT }, (_, index) => (
           <CommentFragment key={index} index={index} resources={resources} />
         ))}
       </group>
@@ -367,14 +343,6 @@ function GazeGeometry({
         position={[0, active ? 1.35 : 0.08, 0]}
         scale={[active ? 0.1 : 0.045, active ? 2.7 : 0.08, active ? 0.1 : 0.045]}
       />
-      {active && (
-        <mesh
-          geometry={resources.geometry.orb}
-          material={resources.material.warning}
-          position={[0, 0.04, 0]}
-          scale={[0.72, 0.035, 3.8]}
-        />
-      )}
     </group>
   )
 }
@@ -396,7 +364,7 @@ function GrabGeometry({
         <mesh
           key={z}
           geometry={resources.geometry.grabArc}
-          material={active ? resources.material.threadBright : resources.material.thread}
+          material={active ? resources.material.warningEdge : resources.material.thread}
           position={[0, active ? 0.7 + (index % 2) * 0.14 : 0.16, z]}
           rotation={[Math.PI / 2, index % 2 ? Math.PI : 0, 0]}
           scale={[active ? 1 : 0.82, active ? 1 : 0.82, 1]}
@@ -424,7 +392,7 @@ function CollapseGeometry({
         <mesh
           key={z}
           geometry={support ? resources.geometry.chevron : resources.geometry.cube}
-          material={support ? resources.material.threadBright : resources.material.fracture}
+          material={support && active ? resources.material.warningEdge : support ? resources.material.thread : resources.material.fracture}
           position={[
             index % 2 ? 0.3 : -0.3,
             active ? 0.13 + (index % 2) * 0.07 : 0.045,
@@ -455,16 +423,28 @@ function LaneTelegraphs({
   const safeLanes = telegraphSafeLanes(frame)
   const active = frame.stage === 'attack'
   const kind = frame.attack?.kind
+  const windowIndex = frame.attack && frame.dangerWindow
+    ? frame.attack.windows.findIndex((window) => window.id === frame.dangerWindow?.id)
+    : -1
+  const nextWindow = windowIndex >= 0 ? frame.attack?.windows[windowIndex + 1] : undefined
+  const nextSafeLane = nextWindow?.safeLanes[0]
+  const timeUntilNextWindow = nextWindow ? nextWindow.startSeconds - frame.elapsedSeconds : Number.POSITIVE_INFINITY
+  const showNextSafeLane = (
+    nextSafeLane !== undefined
+    && nextSafeLane !== frame.safeLanes[0]
+    && timeUntilNextWindow <= BOSS_WINDOW_PREVIEW_SECONDS
+    && timeUntilNextWindow > 0
+  )
 
   useFrame((state) => {
     const pulse = 0.78 + Math.sin(state.clock.elapsedTime * (active ? 9 : 6)) * 0.22
     const color = attackColor(kind)
     resources.material.warning.color.set(color)
     resources.material.warningEdge.color.set(color)
-    resources.material.warning.opacity = (active ? 0.26 : 0.11) * pulse
-    resources.material.warningEdge.opacity = (active ? 0.72 : 0.42) * pulse
-    resources.material.safe.opacity = active ? 0.05 : 0.035
-    resources.material.safeEdge.opacity = active ? 0.48 : 0.36
+    resources.material.warning.opacity = (active ? 0.15 : 0.085) * pulse
+    resources.material.warningEdge.opacity = (active ? 0.82 : 0.52) * pulse
+    resources.material.safe.opacity = active ? 0.1 : 0.075
+    resources.material.safeEdge.opacity = active ? 0.86 : 0.72
   })
 
   if (threats.length === 0 && safeLanes.length === 0) return null
@@ -480,18 +460,9 @@ function LaneTelegraphs({
               geometry={resources.geometry.cube}
               material={safe ? resources.material.safe : resources.material.warning}
               position={[LANE_CENTERS[lane], 0.024, playerZ - 5]}
-              scale={[1.72, 0.018, 8.1]}
+              scale={[safe ? 1.5 : 1.42, 0.018, 7.2]}
             />
-            {[-0.78, 0.78].map((x) => (
-              <mesh
-                key={x}
-                geometry={resources.geometry.cube}
-                material={safe ? resources.material.safeEdge : resources.material.warningEdge}
-                position={[LANE_CENTERS[lane] + x, 0.045, playerZ - 5]}
-                scale={[0.045, 0.025, 8]}
-              />
-            ))}
-            {safe && [-2.4, 0, 2.4].map((z) => (
+            {safe && [-1.8, 1.8].map((z) => (
               <mesh
                 key={z}
                 geometry={resources.geometry.chevron}
@@ -513,6 +484,23 @@ function LaneTelegraphs({
           </group>
         )
       })}
+      {showNextSafeLane && nextSafeLane !== undefined && (
+        <group position={[0, 0, -3.7]}>
+          <mesh
+            geometry={resources.geometry.cube}
+            material={resources.material.safe}
+            position={[LANE_CENTERS[nextSafeLane], 0.03, playerZ - 5]}
+            scale={[1.42, 0.02, 2.2]}
+          />
+          <mesh
+            geometry={resources.geometry.chevron}
+            material={resources.material.safeEdge}
+            position={[LANE_CENTERS[nextSafeLane], 0.065, playerZ - 5]}
+            rotation={[-Math.PI / 2, 0, Math.PI]}
+            scale={[0.2, 0.42, 0.2]}
+          />
+        </group>
+      )}
     </group>
   )
 }

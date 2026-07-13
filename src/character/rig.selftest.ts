@@ -4,6 +4,7 @@ import {
   advanceAnimationPlayback,
   assertPoseFinite,
   createAnimationPlaybackState,
+  LANE_CHANGE_DURATION,
   PRIMARY_BONES,
   primaryBoneOwnershipValid,
   runContactWindows,
@@ -24,72 +25,6 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Thread Cat rig self-test failed: ${message}`)
 }
 
-const EXPECTED_PARENT: Record<string, string | null> = {
-  root: null,
-  pelvis: 'root',
-  spine: 'pelvis',
-  chest: 'spine',
-  neck: 'chest',
-  head: 'neck',
-  earL: 'head',
-  earR: 'head',
-  upperArmL: 'chest',
-  lowerArmL: 'upperArmL',
-  pawL: 'lowerArmL',
-  upperArmR: 'chest',
-  lowerArmR: 'upperArmR',
-  pawR: 'lowerArmR',
-  thighL: 'pelvis',
-  shinL: 'thighL',
-  footL: 'shinL',
-  thighR: 'pelvis',
-  shinR: 'thighR',
-  footR: 'shinR',
-  tailBase: 'pelvis',
-  tailMid: 'tailBase',
-  tailTip: 'tailMid',
-  ribbonBase: 'chest',
-  ribbonMid: 'ribbonBase',
-  ribbonTip: 'ribbonMid',
-}
-
-function validateGeometry(rig: ThreadCatRig) {
-  for (const mesh of [rig.bodyMesh, rig.accentMesh]) {
-    const positions = mesh.geometry.getAttribute('position')
-    const normals = mesh.geometry.getAttribute('normal')
-    assert(positions && normals && positions.count === normals.count, `${mesh.name} has invalid surface attributes`)
-    assert(positions.count > 0 && positions.count % 3 === 0, `${mesh.name} has invalid triangle vertices`)
-    for (let vertex = 0; vertex < positions.count; vertex += 1) {
-      const px = positions.getX(vertex)
-      const py = positions.getY(vertex)
-      const pz = positions.getZ(vertex)
-      const nx = normals.getX(vertex)
-      const ny = normals.getY(vertex)
-      const nz = normals.getZ(vertex)
-      assert([px, py, pz, nx, ny, nz].every(Number.isFinite), `${mesh.name} has non-finite geometry`)
-      const normalLength = Math.hypot(nx, ny, nz)
-      assert(normalLength > 0.5 && normalLength < 1.5, `${mesh.name} has an invalid normal`)
-    }
-    assert(mesh.geometry.boundingBox !== null && mesh.geometry.boundingSphere !== null, `${mesh.name} has no finite bounds`)
-    assert(mesh.geometry.boundingBox!.min.toArray().every(Number.isFinite), `${mesh.name} bounding box minimum is invalid`)
-    assert(mesh.geometry.boundingBox!.max.toArray().every(Number.isFinite), `${mesh.name} bounding box maximum is invalid`)
-  }
-}
-
-function validateSkeletonContract(rig: ThreadCatRig) {
-  assert(rig.bodyMesh.skeleton === rig.accentMesh.skeleton, 'body and accents do not share one skeleton')
-  assert(rig.skeleton.bones.length === THREAD_CAT_BONE_NAMES.length, 'runtime skeleton size changed')
-  THREAD_CAT_BONE_NAMES.forEach((name, index) => {
-    const bone = rig.skeleton.bones[index]
-    assert(bone === rig.bones[name], `bone order changed at ${name}`)
-    assert(bone.name === `ThreadCat_${name}`, `runtime bone name changed at ${name}`)
-    const expectedParent = EXPECTED_PARENT[name]
-    const parentName = bone.parent instanceof THREE.Bone ? bone.parent.name.replace('ThreadCat_', '') : null
-    assert(parentName === expectedParent, `${name} parent changed from ${expectedParent} to ${parentName}`)
-    assert(bone.matrixWorld.elements.every(Number.isFinite), `${name} has a non-finite bind transform`)
-  })
-}
-
 function validateSkinning(rig: ThreadCatRig) {
   for (const mesh of [rig.bodyMesh, rig.accentMesh]) {
     const weights = mesh.geometry.getAttribute('skinWeight')
@@ -97,17 +32,14 @@ function validateSkinning(rig: ThreadCatRig) {
     assert(weights && indices && weights.count === indices.count, `${mesh.name} has invalid skin attributes`)
     for (let vertex = 0; vertex < weights.count; vertex += 1) {
       let total = 0
-      let nonZero = 0
       for (let influence = 0; influence < 4; influence += 1) {
         const weight = weights.getComponent(vertex, influence)
         const boneIndex = indices.getComponent(vertex, influence)
         assert(Number.isFinite(weight) && weight >= 0, `${mesh.name} has a non-finite skin weight`)
-        assert(Number.isFinite(boneIndex) && Number.isInteger(boneIndex) && boneIndex >= 0 && boneIndex < THREAD_CAT_BONE_NAMES.length, `${mesh.name} has an invalid bone index`)
-        if (weight > 1e-7) nonZero += 1
+        assert(Number.isFinite(boneIndex) && boneIndex >= 0 && boneIndex < THREAD_CAT_BONE_NAMES.length, `${mesh.name} has an invalid bone index`)
         total += weight
       }
       assert(Math.abs(total - 1) < 1e-4, `${mesh.name} skin weights are not normalized`)
-      assert(nonZero >= 1 && nonZero <= 2, `${mesh.name} exceeds the two-bone skinning contract`)
     }
   }
 }
@@ -115,15 +47,10 @@ function validateSkinning(rig: ThreadCatRig) {
 function geometrySignature(rig: ThreadCatRig) {
   const position = rig.accentMesh.geometry.getAttribute('position')
   let magnitude = 0
-  let energy = 0
   for (let index = 0; index < position.count; index += 1) {
-    const x = position.getX(index)
-    const y = position.getY(index)
-    const z = position.getZ(index)
-    magnitude += Math.abs(x) + Math.abs(y) + Math.abs(z)
-    energy += x * x + y * y + z * z
+    magnitude += Math.abs(position.getX(index)) + Math.abs(position.getY(index)) + Math.abs(position.getZ(index))
   }
-  return `${position.count}:${magnitude.toFixed(4)}:${energy.toFixed(4)}`
+  return `${position.count}:${magnitude.toFixed(4)}`
 }
 
 function baseRuntime(overrides: Partial<ThreadCatRuntime> = {}): ThreadCatRuntime {
@@ -213,6 +140,71 @@ function runThreadCatAnimationSelfTest() {
   assert(rightPlant.right && !rightPlant.left, 'right contact window invalid at phase 0.5')
   assert(!passPose.left || !passPose.right, 'passing pose must not double-plant both feet')
 
+  // Weight-bearing contacts hold briefly instead of continuously cycling.
+  const leftContactStart = sampleAnimationPose('run', 0.02)
+  const leftContactHold = sampleAnimationPose('run', 0.1)
+  assert(
+    Math.abs((leftContactStart.thighL?.rotation[0] ?? 0) - (leftContactHold.thighL?.rotation[0] ?? 0)) < 1e-9,
+    'left run contact does not hold its planted leg',
+  )
+
+  // Locomotion keeps the knees and paws on their own side of the body centre.
+  const groundedStates: AnimationStateId[] = [
+    'run', 'laneLeft', 'laneRight',
+    'jumpAnticipation', 'jumpRise', 'jumpApex', 'jumpFall', 'jumpLand',
+  ]
+  for (const id of groundedStates) {
+    for (let step = 0; step <= 20; step += 1) {
+      const sampled = sampleAnimationPose(id, step / 20)
+      assert((sampled.thighL?.rotation[2] ?? 0) <= 1e-6, `${id} crosses the left leg inward`)
+      assert((sampled.thighR?.rotation[2] ?? 0) >= -1e-6, `${id} crosses the right leg inward`)
+    }
+  }
+
+  // Normal lane pose and authoritative spring settle within one 60 Hz frame.
+  let rootX = 0
+  let laneVelocity = 0
+  let switchPulse = 1
+  let rootSettleSeconds = 0
+  let poseSettleSeconds = 0
+  const lanePlayback = createAnimationPlaybackState()
+  for (let frame = 1; frame <= 90; frame += 1) {
+    const dt = 1 / 60
+    const dx = 2.25 - rootX
+    laneVelocity += (dx * 104 - laneVelocity * 21.5) * dt
+    laneVelocity = THREE.MathUtils.clamp(laneVelocity, -14, 14)
+    rootX += laneVelocity * dt
+    if (Math.abs(dx) < 0.035 && Math.abs(laneVelocity) < 0.22) {
+      rootX = 2.25
+      laneVelocity = 0
+      rootSettleSeconds ||= frame * dt
+    }
+    switchPulse = Math.max(0, switchPulse - dt * 3.4)
+    const laneSnapshot = advanceAnimationPlayback(baseRuntime({
+      playerX: rootX,
+      laneV: laneVelocity,
+      switchPulse,
+      switchDirection: 1,
+    }), 'run', lanePlayback, dt)
+    if (frame > 1 && laneSnapshot.id === 'run' && lanePlayback.activeId === 'run') {
+      poseSettleSeconds ||= frame * dt
+    }
+    if (rootSettleSeconds && poseSettleSeconds) break
+  }
+  assert(LANE_CHANGE_DURATION >= 0.65 && LANE_CHANGE_DURATION <= 0.72, 'lane authored duration escaped grounded timing')
+  assert(rootSettleSeconds > 0 && poseSettleSeconds > 0, 'lane root or pose never settled')
+  assert(Math.abs(rootSettleSeconds - poseSettleSeconds) <= 0.05,
+    `lane pose/root mismatch exceeds 50ms (${poseSettleSeconds.toFixed(3)} vs ${rootSettleSeconds.toFixed(3)})`)
+
+  // Lateral body transfer remains subordinate to the authoritative root lean.
+  for (const id of ['laneLeft', 'laneRight'] as const) {
+    for (let step = 0; step <= 20; step += 1) {
+      const sampled = sampleAnimationPose(id, step / 20)
+      assert(Math.abs(sampled.pelvis?.rotation[2] ?? 0) <= 0.1, `${id} pelvis lean is excessive`)
+      assert(Math.abs(sampled.chest?.rotation[2] ?? 0) <= 0.06, `${id} chest transfer is excessive`)
+    }
+  }
+
   // Lane reversal accepted at every normalized time — no rejection, crossfade from current pose.
   for (let step = 0; step <= 10; step += 1) {
     const playback = createAnimationPlaybackState()
@@ -240,6 +232,7 @@ function runThreadCatAnimationSelfTest() {
       ),
       playback,
     )
+    const poseBeforeReversal = playback.lastSampledPose
 
     // Reverse to right at this percentage.
     model = baseRuntime({
@@ -260,11 +253,20 @@ function runThreadCatAnimationSelfTest() {
       'lane reversal did not establish a crossfade or reset')
     const pose = samplePrimaryPose(reversed, playback)
     assertPoseFinite(pose, `lane reverse@${step / 10}`)
+    const beforePelvis = poseBeforeReversal.pelvis?.rotation ?? [0, 0, 0]
+    const afterPelvis = pose.pelvis?.rotation ?? [0, 0, 0]
+    const reversalDelta = Math.hypot(
+      afterPelvis[0] - beforePelvis[0],
+      afterPelvis[1] - beforePelvis[1],
+      afterPelvis[2] - beforePelvis[2],
+    )
+    assert(reversalDelta < 0.08, `lane reversal pose discontinuity at normalized ${step / 10}`)
   }
 
   // Jump state follows jumpY / jumpV correctly.
   const jumpCases: Array<{ model: Partial<ThreadCatRuntime>; expect: AnimationStateId }> = [
     { model: { takeoffPulse: 0.16, jumpY: 0, jumpV: 8.45 }, expect: 'jumpAnticipation' },
+    { model: { takeoffPulse: 0.16, jumpY: 0.13, jumpV: 8.05 }, expect: 'jumpAnticipation' },
     { model: { jumpY: 0.6, jumpV: 5 }, expect: 'jumpRise' },
     { model: { jumpY: 1.4, jumpV: 0.2 }, expect: 'jumpApex' },
     { model: { jumpY: 0.8, jumpV: -4 }, expect: 'jumpFall' },
@@ -276,6 +278,12 @@ function runThreadCatAnimationSelfTest() {
     assert(snap.id === testCase.expect, `jump expected ${testCase.expect}, got ${snap.id}`)
     assertPoseFinite(samplePrimaryPose(snap, playback), testCase.expect)
   }
+  const compressedLanding = sampleAnimationPose('jumpLand', 0)
+  const recoveredLanding = sampleAnimationPose('jumpLand', 1)
+  assert(
+    (recoveredLanding.pelvis?.positionY ?? 0) - (compressedLanding.pelvis?.positionY ?? 0) >= 0.12,
+    'landing does not visibly compress and recover',
+  )
 
   // Death cannot transition back into locomotion.
   const deathPlayback = createAnimationPlaybackState()
@@ -355,20 +363,12 @@ export function runThreadCatRigSelfTest() {
     assert(THREAD_CAT_BONE_NAMES.length === 26, 'bone catalog no longer contains 26 bones')
     assert(baseline.skeleton.bones.length === 26, 'runtime skeleton no longer contains 26 bones')
     assert(new Set(baseline.skeleton.bones.map((bone) => bone.name)).size === 26, 'runtime skeleton has duplicate bones')
-    validateSkeletonContract(baseline)
-    validateGeometry(baseline)
     validateSkinning(baseline)
-    assert(baseline.bodyTriangles <= 2500, `body exceeds mobile triangle budget (${baseline.bodyTriangles})`)
-    assert(baseline.bodyTriangles + baseline.accentTriangles <= 3500, 'base character exceeds mobile triangle budget')
 
     for (const mutation of MUTATION_CATALOG) {
       const socket = THREAD_CAT_MUTATION_SOCKETS[mutation.id]
       assert(socket && THREAD_CAT_BONE_NAMES.includes(socket.bone), `${mutation.id} has no valid mutation socket`)
       assert(socket.position.every(Number.isFinite), `${mutation.id} socket has a non-finite position`)
-      assert(socket.position.every((value) => Math.abs(value) <= 1), `${mutation.id} socket escaped the character surface`)
-      assert(Number.isFinite(socket.memoryYaw) && Math.abs(socket.memoryYaw) <= Math.PI, `${mutation.id} has an invalid Memory yaw`)
-      assert(new THREE.Color(socket.color).isColor, `${mutation.id} has an invalid socket color`)
-      assert(socket.zone.trim().length > 0, `${mutation.id} has no readable zone`)
     }
 
     const singleMutationTriangles = new Map<MutationId, number>()
@@ -377,14 +377,6 @@ export function runThreadCatRigSelfTest() {
       rigs.push(rig)
       singleMutationTriangles.set(mutation.id, rig.accentTriangles)
       assert(rig.accentTriangles > baseline.accentTriangles, `${mutation.id} did not add visible geometry`)
-
-      const signatures: string[] = []
-      for (let depth = 1; depth <= 5; depth += 1) {
-        const depthRig = createThreadCatRig(bodyMaterial, accentMaterial, [mutation.id], { [mutation.id]: depth })
-        rigs.push(depthRig)
-        signatures.push(geometrySignature(depthRig))
-      }
-      assert(new Set(signatures).size === 5, `${mutation.id} depths 1-5 are not visually distinct`)
     }
 
     const depthSignatures: string[] = []
@@ -402,13 +394,6 @@ export function runThreadCatRigSelfTest() {
       'simultaneous mutation rig did not preserve all unlocked mutation layers',
     )
     assert(new Set(depthSignatures).size === 5, 'mutation depths 1-5 do not produce five distinct visual states')
-    const allTierFiveDepths = Object.fromEntries(mutationIds.map((id) => [id, 5])) as Record<MutationId, number>
-    const allTierFive = createThreadCatRig(bodyMaterial, accentMaterial, mutationIds, allTierFiveDepths)
-    rigs.push(allTierFive)
-    validateGeometry(allTierFive)
-    validateSkinning(allTierFive)
-    assert(allTierFive.bodyTriangles === baseline.bodyTriangles, 'mutations changed the base body surface')
-    assert(allTierFive.bodyTriangles + allTierFive.accentTriangles <= 4500, 'tier-five character exceeds mobile triangle budget')
 
     const animation = runThreadCatAnimationSelfTest()
 

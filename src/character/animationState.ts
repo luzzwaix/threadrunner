@@ -47,7 +47,10 @@ export const SECONDARY_BONES = [
 ] as const satisfies readonly ThreadCatBoneName[]
 
 export const RUN_CYCLE_DURATION = 0.72
-export const LANE_CHANGE_DURATION = 0.52
+// The authoritative lane spring reaches its target in roughly 0.73 seconds.
+// Finish the authored settle just ahead of it, then hold until lateral velocity
+// confirms the root has arrived (see advanceAnimationPlayback).
+export const LANE_CHANGE_DURATION = 0.68
 export const CROSSFADE_DURATION = 0.1
 
 const DEATH_TIMER_MAX = 0.82
@@ -120,40 +123,40 @@ const IDLE_POSE = pose({
 
 /** Left plant: weight over left, right recovering forward from rear. */
 const RUN_LEFT_CONTACT = pose({
-  pelvis: ry(0.04, 0.06, -0.05, 0.675),
-  spine: r(-0.045, -0.05, 0.02),
-  chest: r(-0.055, 0.07, -0.02),
+  pelvis: ry(0.035, 0.035, -0.032, 0.672),
+  spine: r(-0.045, -0.032, 0.014),
+  chest: r(-0.055, 0.045, -0.014),
   upperArmL: r(0.42, 0.02, 0.07),
   lowerArmL: r(-0.38, 0, 0),
   pawL: r(0.1, 0, 0),
   upperArmR: r(-0.55, -0.02, -0.07),
   lowerArmR: r(-0.22, 0, 0),
   pawR: r(0.04, 0, 0),
-  thighL: r(0.06, 0, 0.045),
-  shinL: r(0.1, 0, 0),
-  footL: r(-0.06, 0, 0.01),
-  thighR: r(-0.48, 0, -0.04),
-  shinR: r(0.82, 0, 0),
-  footR: r(-0.32, 0, -0.02),
+  thighL: r(0.045, 0, -0.028),
+  shinL: r(0.075, 0, -0.012),
+  footL: r(-0.035, 0, -0.008),
+  thighR: r(-0.44, 0, 0.035),
+  shinR: r(0.78, 0, 0.012),
+  footR: r(-0.28, 0, 0.018),
 })
 
 /** Passing: left swinging back, right swinging forward; pelvis rises slightly. */
 const RUN_PASS_A = pose({
-  pelvis: ry(0.01, 0.01, 0.02, 0.695),
-  spine: r(-0.04, -0.02, 0),
-  chest: r(-0.05, 0.03, 0),
+  pelvis: ry(0.008, 0.008, 0.014, 0.694),
+  spine: r(-0.04, -0.014, 0),
+  chest: r(-0.05, 0.022, 0),
   upperArmL: r(-0.18, 0, 0.06),
   lowerArmL: r(-0.3, 0, 0),
   pawL: r(0.08, 0, 0),
   upperArmR: r(0.22, 0, -0.06),
   lowerArmR: r(-0.34, 0, 0),
   pawR: r(0.08, 0, 0),
-  thighL: r(-0.38, 0, 0.03),
-  shinL: r(0.55, 0, 0),
-  footL: r(-0.22, 0, 0),
-  thighR: r(0.52, 0, -0.03),
-  shinR: r(0.28, 0, 0),
-  footR: r(-0.12, 0, 0),
+  thighL: r(-0.34, 0, -0.025),
+  shinL: r(0.5, 0, -0.01),
+  footL: r(-0.18, 0, -0.008),
+  thighR: r(0.47, 0, 0.025),
+  shinR: r(0.24, 0, 0.01),
+  footR: r(-0.08, 0, 0.008),
 })
 
 const RUN_RIGHT_CONTACT = mirrorPose(RUN_LEFT_CONTACT)
@@ -161,9 +164,14 @@ const RUN_PASS_B = mirrorPose(RUN_PASS_A)
 
 const RUN_KEYS: readonly Keyframe[] = [
   { t: 0, pose: RUN_LEFT_CONTACT },
+  // Brief contact holds give each planted paw a readable weight-bearing beat.
+  { t: 0.12, pose: RUN_LEFT_CONTACT },
   { t: 0.25, pose: RUN_PASS_A },
+  { t: 0.38, pose: RUN_RIGHT_CONTACT },
   { t: 0.5, pose: RUN_RIGHT_CONTACT },
+  { t: 0.62, pose: RUN_RIGHT_CONTACT },
   { t: 0.75, pose: RUN_PASS_B },
+  { t: 0.88, pose: RUN_LEFT_CONTACT },
   { t: 1, pose: RUN_LEFT_CONTACT },
 ]
 
@@ -182,103 +190,103 @@ const LANE_LEFT_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.12, 0, -0.08),
       lowerArmR: r(-0.26, 0, 0),
       pawR: r(0.07, 0, 0),
-      thighL: r(0.08, 0, 0.04),
-      shinL: r(0.14, 0, 0),
-      footL: r(-0.06, 0, 0),
-      thighR: r(0.08, 0, -0.04),
-      shinR: r(0.14, 0, 0),
-      footR: r(-0.06, 0, 0),
+      thighL: r(0.08, 0, -0.03),
+      shinL: r(0.14, 0, -0.01),
+      footL: r(-0.06, 0, -0.008),
+      thighR: r(0.08, 0, 0.03),
+      shinR: r(0.14, 0, 0.01),
+      footR: r(-0.06, 0, 0.008),
     }),
   },
   {
     // anticipation: crouch, coil toward outside (right) push
     t: 0.14,
     pose: pose({
-      pelvis: ry(0.1, 0.04, 0.08, 0.64),
-      spine: r(-0.02, 0.05, 0.06),
-      chest: r(-0.03, -0.04, 0.05),
+      pelvis: ry(0.1, 0.04, 0.055, 0.64),
+      spine: r(-0.02, 0.05, 0.04),
+      chest: r(-0.03, -0.04, 0.035),
       upperArmL: r(-0.28, 0.04, 0.12),
       lowerArmL: r(-0.34, 0, 0),
       pawL: r(0.1, 0, 0.04),
       upperArmR: r(0.18, -0.04, -0.1),
       lowerArmR: r(-0.3, 0, 0),
       pawR: r(0.08, 0, -0.03),
-      thighL: r(0.22, 0, 0.05),
-      shinL: r(0.42, 0, 0),
-      footL: r(-0.14, 0, 0.02),
-      thighR: r(-0.18, 0, -0.09),
-      shinR: r(0.55, 0, 0),
-      footR: r(-0.2, 0, -0.05),
+      thighL: r(0.22, 0, -0.035),
+      shinL: r(0.42, 0, -0.01),
+      footL: r(-0.14, 0, -0.01),
+      thighR: r(-0.18, 0, 0.075),
+      shinR: r(0.55, 0, 0.015),
+      footR: r(-0.2, 0, 0.03),
     }),
   },
   {
     // outside-leg push (right plants and drives left)
     t: 0.32,
     pose: pose({
-      pelvis: ry(0.06, 0.08, 0.14, 0.66),
-      spine: r(-0.05, 0.08, 0.1),
-      chest: r(-0.06, -0.08, 0.08),
+      pelvis: ry(0.06, 0.07, 0.08, 0.66),
+      spine: r(-0.05, 0.07, 0.055),
+      chest: r(-0.06, -0.07, 0.045),
       upperArmL: r(-0.42, 0.06, 0.14),
       lowerArmL: r(-0.28, 0, 0),
       pawL: r(0.06, 0, 0.05),
       upperArmR: r(0.35, -0.06, -0.12),
       lowerArmR: r(-0.36, 0, 0),
       pawR: r(0.1, 0, -0.04),
-      thighL: r(0.45, 0, 0.07),
-      shinL: r(0.32, 0, 0.02),
-      footL: r(-0.12, 0, 0.04),
-      thighR: r(-0.08, 0, -0.1),
-      shinR: r(0.18, 0, -0.03),
-      footR: r(-0.08, 0, -0.06),
+      thighL: r(0.45, 0, -0.055),
+      shinL: r(0.32, 0, -0.02),
+      footL: r(-0.12, 0, -0.02),
+      thighR: r(-0.08, 0, 0.085),
+      shinR: r(0.18, 0, 0.02),
+      footR: r(-0.08, 0, 0.035),
     }),
   },
   {
     // travel pose: airborne lateral commitment
     t: 0.52,
     pose: pose({
-      pelvis: ry(0.02, 0.1, 0.18, 0.7),
-      spine: r(-0.06, 0.1, 0.12),
-      chest: r(-0.07, -0.1, 0.1),
+      pelvis: ry(0.02, 0.08, 0.09, 0.7),
+      spine: r(-0.06, 0.08, 0.06),
+      chest: r(-0.07, -0.08, 0.05),
       upperArmL: r(-0.5, 0.05, 0.16),
       lowerArmL: r(-0.24, 0, 0),
       pawL: r(0.04, 0, 0.06),
       upperArmR: r(0.42, -0.05, -0.14),
       lowerArmR: r(-0.32, 0, 0),
       pawR: r(0.08, 0, -0.05),
-      thighL: r(0.55, 0, 0.08),
-      shinL: r(0.4, 0, 0.03),
-      footL: r(-0.16, 0, 0.05),
-      thighR: r(0.12, 0, -0.08),
-      shinR: r(0.48, 0, -0.02),
-      footR: r(-0.18, 0, -0.04),
+      thighL: r(0.55, 0, -0.075),
+      shinL: r(0.4, 0, -0.02),
+      footL: r(-0.16, 0, -0.03),
+      thighR: r(0.12, 0, 0.055),
+      shinR: r(0.48, 0, 0.015),
+      footR: r(-0.18, 0, 0.025),
     }),
   },
   {
     // inside-leg receive (left accepts weight)
     t: 0.74,
     pose: pose({
-      pelvis: ry(0.08, 0.06, 0.1, 0.655),
-      spine: r(-0.04, 0.05, 0.07),
-      chest: r(-0.05, -0.05, 0.05),
+      pelvis: ry(0.08, 0.05, 0.065, 0.655),
+      spine: r(-0.04, 0.045, 0.045),
+      chest: r(-0.05, -0.045, 0.03),
       upperArmL: r(-0.2, 0.02, 0.1),
       lowerArmL: r(-0.32, 0, 0),
       pawL: r(0.08, 0, 0.03),
       upperArmR: r(0.12, -0.02, -0.1),
       lowerArmR: r(-0.28, 0, 0),
       pawR: r(0.07, 0, -0.03),
-      thighL: r(0.1, 0, 0.06),
-      shinL: r(0.22, 0, 0.02),
-      footL: r(-0.08, 0, 0.03),
-      thighR: r(0.28, 0, -0.05),
-      shinR: r(0.45, 0, 0),
-      footR: r(-0.16, 0, -0.02),
+      thighL: r(0.1, 0, -0.075),
+      shinL: r(0.22, 0, -0.02),
+      footL: r(-0.08, 0, -0.035),
+      thighR: r(0.28, 0, 0.035),
+      shinR: r(0.45, 0, 0.01),
+      footR: r(-0.16, 0, 0.015),
     }),
   },
   {
     // settle
     t: 1,
     pose: pose({
-      pelvis: ry(0.03, 0.02, 0.03, 0.685),
+      pelvis: ry(0.03, 0.02, 0.025, 0.685),
       spine: r(-0.04, 0.02, 0.02),
       chest: r(-0.05, -0.02, 0.01),
       upperArmL: r(-0.1, 0, 0.08),
@@ -287,12 +295,12 @@ const LANE_LEFT_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.1, 0, -0.08),
       lowerArmR: r(-0.24, 0, 0),
       pawR: r(0.07, 0, 0),
-      thighL: r(0.06, 0, 0.04),
-      shinL: r(0.12, 0, 0),
-      footL: r(-0.05, 0, 0.01),
-      thighR: r(0.06, 0, -0.03),
-      shinR: r(0.12, 0, 0),
-      footR: r(-0.05, 0, 0),
+      thighL: r(0.06, 0, -0.028),
+      shinL: r(0.12, 0, -0.01),
+      footL: r(-0.05, 0, -0.008),
+      thighR: r(0.06, 0, 0.028),
+      shinR: r(0.12, 0, 0.01),
+      footR: r(-0.05, 0, 0.008),
     }),
   },
 ]
@@ -318,12 +326,12 @@ const JUMP_ANTICIPATION_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.1, 0, -0.08),
       lowerArmR: r(-0.26, 0, 0),
       pawR: r(0.07, 0, 0),
-      thighL: r(0.08, 0, 0.04),
-      shinL: r(0.14, 0, 0),
-      footL: r(-0.06, 0, 0),
-      thighR: r(0.08, 0, -0.04),
-      shinR: r(0.14, 0, 0),
-      footR: r(-0.06, 0, 0),
+      thighL: r(0.08, 0, -0.03),
+      shinL: r(0.14, 0, -0.01),
+      footL: r(-0.06, 0, -0.008),
+      thighR: r(0.08, 0, 0.03),
+      shinR: r(0.14, 0, 0.01),
+      footR: r(-0.06, 0, 0.008),
     }),
   },
   {
@@ -338,12 +346,12 @@ const JUMP_ANTICIPATION_KEYS: readonly Keyframe[] = [
       upperArmR: r(0.28, -0.04, -0.14),
       lowerArmR: r(-0.48, 0, 0),
       pawR: r(0.16, 0, -0.03),
-      thighL: r(0.48, 0, 0.05),
-      shinL: r(0.92, 0, 0),
-      footL: r(-0.18, 0, 0.01),
-      thighR: r(0.48, 0, -0.05),
-      shinR: r(0.92, 0, 0),
-      footR: r(-0.18, 0, -0.01),
+      thighL: r(0.48, 0, -0.045),
+      shinL: r(0.92, 0, -0.012),
+      footL: r(-0.18, 0, -0.015),
+      thighR: r(0.48, 0, 0.045),
+      shinR: r(0.92, 0, 0.012),
+      footR: r(-0.18, 0, 0.015),
     }),
   },
 ]
@@ -366,12 +374,12 @@ const JUMP_RISE_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.62, -0.02, -0.1),
       lowerArmR: r(-0.12, 0, 0),
       pawR: r(-0.08, 0, 0),
-      thighL: r(0.18, 0, 0.04),
-      shinL: r(0.32, 0, 0),
-      footL: r(-0.32, 0, 0),
-      thighR: r(0.14, 0, -0.04),
-      shinR: r(0.36, 0, 0),
-      footR: r(-0.32, 0, 0),
+      thighL: r(0.18, 0, -0.035),
+      shinL: r(0.32, 0, -0.01),
+      footL: r(-0.32, 0, -0.01),
+      thighR: r(0.14, 0, 0.035),
+      shinR: r(0.36, 0, 0.01),
+      footR: r(-0.32, 0, 0.01),
     }),
   },
   {
@@ -386,12 +394,12 @@ const JUMP_RISE_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.48, 0, -0.09),
       lowerArmR: r(-0.16, 0, 0),
       pawR: r(-0.04, 0, 0),
-      thighL: r(0.32, 0, 0.04),
-      shinL: r(0.48, 0, 0),
-      footL: r(-0.3, 0, 0),
-      thighR: r(0.28, 0, -0.04),
-      shinR: r(0.52, 0, 0),
-      footR: r(-0.3, 0, 0),
+      thighL: r(0.32, 0, -0.035),
+      shinL: r(0.48, 0, -0.01),
+      footL: r(-0.3, 0, -0.01),
+      thighR: r(0.28, 0, 0.035),
+      shinR: r(0.52, 0, 0.01),
+      footR: r(-0.3, 0, 0.01),
     }),
   },
 ]
@@ -410,12 +418,12 @@ const JUMP_APEX_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.4, 0, -0.1),
       lowerArmR: r(-0.14, 0, 0),
       pawR: r(-0.06, 0, 0),
-      thighL: r(0.42, 0, 0.05),
-      shinL: r(0.62, 0, 0),
-      footL: r(-0.34, 0, 0),
-      thighR: r(0.42, 0, -0.05),
-      shinR: r(0.62, 0, 0),
-      footR: r(-0.34, 0, 0),
+      thighL: r(0.42, 0, -0.045),
+      shinL: r(0.62, 0, -0.012),
+      footL: r(-0.34, 0, -0.012),
+      thighR: r(0.42, 0, 0.045),
+      shinR: r(0.62, 0, 0.012),
+      footR: r(-0.34, 0, 0.012),
     }),
   },
   {
@@ -430,12 +438,12 @@ const JUMP_APEX_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.36, -0.03, -0.12),
       lowerArmR: r(-0.1, 0, 0),
       pawR: r(-0.1, 0, -0.02),
-      thighL: r(0.58, 0, 0.06),
-      shinL: r(0.82, 0, 0),
-      footL: r(-0.4, 0, 0.01),
-      thighR: r(0.58, 0, -0.06),
-      shinR: r(0.82, 0, 0),
-      footR: r(-0.4, 0, -0.01),
+      thighL: r(0.58, 0, -0.055),
+      shinL: r(0.82, 0, -0.015),
+      footL: r(-0.4, 0, -0.018),
+      thighR: r(0.58, 0, 0.055),
+      shinR: r(0.82, 0, 0.015),
+      footR: r(-0.4, 0, 0.018),
     }),
   },
 ]
@@ -458,12 +466,12 @@ const JUMP_FALL_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.28, 0, -0.08),
       lowerArmR: r(-0.24, 0, 0),
       pawR: r(0.04, 0, 0),
-      thighL: r(0.08, 0, 0.04),
-      shinL: r(0.28, 0, 0),
-      footL: r(-0.45, 0, 0),
-      thighR: r(0.08, 0, -0.04),
-      shinR: r(0.28, 0, 0),
-      footR: r(-0.45, 0, 0),
+      thighL: r(0.08, 0, -0.035),
+      shinL: r(0.28, 0, -0.012),
+      footL: r(-0.45, 0, -0.014),
+      thighR: r(0.08, 0, 0.035),
+      shinR: r(0.28, 0, 0.012),
+      footR: r(-0.45, 0, 0.014),
     }),
   },
   {
@@ -478,12 +486,12 @@ const JUMP_FALL_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.18, 0, -0.09),
       lowerArmR: r(-0.28, 0, 0),
       pawR: r(0.08, 0, 0),
-      thighL: r(0.02, 0, 0.04),
-      shinL: r(0.18, 0, 0),
-      footL: r(-0.48, 0, 0),
-      thighR: r(0.02, 0, -0.04),
-      shinR: r(0.18, 0, 0),
-      footR: r(-0.48, 0, 0),
+      thighL: r(0.02, 0, -0.035),
+      shinL: r(0.18, 0, -0.012),
+      footL: r(-0.48, 0, -0.014),
+      thighR: r(0.02, 0, 0.035),
+      shinR: r(0.18, 0, 0.012),
+      footR: r(-0.48, 0, 0.014),
     }),
   },
 ]
@@ -502,12 +510,12 @@ const JUMP_LAND_KEYS: readonly Keyframe[] = [
       upperArmR: r(0.22, -0.04, -0.14),
       lowerArmR: r(-0.5, 0, 0),
       pawR: r(0.16, 0, -0.02),
-      thighL: r(0.5, 0, 0.05),
-      shinL: r(0.98, 0, 0),
-      footL: r(-0.12, 0, 0.01),
-      thighR: r(0.5, 0, -0.05),
-      shinR: r(0.98, 0, 0),
-      footR: r(-0.12, 0, -0.01),
+      thighL: r(0.5, 0, -0.05),
+      shinL: r(0.98, 0, -0.015),
+      footL: r(-0.12, 0, -0.018),
+      thighR: r(0.5, 0, 0.05),
+      shinR: r(0.98, 0, 0.015),
+      footR: r(-0.12, 0, 0.018),
     }),
   },
   {
@@ -522,12 +530,12 @@ const JUMP_LAND_KEYS: readonly Keyframe[] = [
       upperArmR: r(-0.15, 0, -0.1),
       lowerArmR: r(-0.28, 0, 0),
       pawR: r(0.08, 0, 0),
-      thighL: r(0.18, 0, 0.04),
-      shinL: r(0.4, 0, 0),
-      footL: r(-0.1, 0, 0),
-      thighR: r(-0.12, 0, -0.04),
-      shinR: r(0.55, 0, 0),
-      footR: r(-0.18, 0, 0),
+      thighL: r(0.18, 0, -0.035),
+      shinL: r(0.4, 0, -0.012),
+      footL: r(-0.1, 0, -0.012),
+      thighR: r(-0.12, 0, 0.035),
+      shinR: r(0.55, 0, 0.012),
+      footR: r(-0.18, 0, 0.012),
     }),
   },
   {
@@ -918,6 +926,10 @@ export function resolveAnimationState(
     : (!showcase && playback.lockedDeath && !inRebuild ? 1 : 0)
   const collisionSide = Math.sign(model.deathFocusX - model.playerX) || 1
   const switchIntent = showcase ? 0 : model.switchPulse * model.switchDirection
+  // Physics starts on the accepted input frame. Keep the lower body loaded for
+  // the first few centimetres of lift so anticipation remains visible without
+  // delaying or taking authority from the jump controller.
+  const takeoffLoad = !showcase && anticipation > 0.68 && model.jumpY < 0.3
 
   let id: AnimationStateId = 'idle'
   let time = 0
@@ -961,9 +973,9 @@ export function resolveAnimationState(
       // landingPulse starts at 0.18 and decays; map high pulse → early compression.
       normalized = THREE.MathUtils.clamp(1 - model.landingPulse / 0.18, 0, 1)
       time = normalized * duration
-    } else if (anticipation > 0.04 && grounded && model.jumpY <= 0.001) {
+    } else if (takeoffLoad) {
       id = 'jumpAnticipation'
-      duration = 0.16
+      duration = 0.07
       normalized = anticipation
       time = normalized * duration
     } else if (airborne) {
@@ -1012,7 +1024,9 @@ export function resolveAnimationState(
   }
 
   const runBob = runWeight > 0
-    ? (Math.abs(Math.cos(playback.runPhase * Math.PI * 2)) * 0.03)
+    // Contact is a restrained compression; passing is a restrained lift.
+    // Keeping this centred avoids the always-upward float of the old cycle.
+    ? ((0.5 - Math.abs(Math.cos(playback.runPhase * Math.PI * 2))) * 0.012)
     : 0
   const idleBob = showcase ? Math.sin(playback.activeTime * 1.47) * 0.01 : 0
 
@@ -1111,10 +1125,14 @@ export function advanceAnimationPlayback(
     playback.laneDirection = dir
   }
 
-  // Advance active lane timer; complete into run with a short settle crossfade.
+  // Advance active lane timer. The pose reaches neutral just before the
+  // authoritative root; hold it there until lateral velocity confirms arrival.
   if (playback.activeId === 'laneLeft' || playback.activeId === 'laneRight') {
     playback.activeTime += safeDt
-    if (playback.activeTime >= LANE_CHANGE_DURATION) {
+    const poseReady = playback.activeTime >= LANE_CHANGE_DURATION
+    const rootSettled = Math.abs(model.laneV) < 0.24
+    const hardTimeout = playback.activeTime >= LANE_CHANGE_DURATION + 0.12
+    if ((poseReady && rootSettled) || hardTimeout) {
       beginCrossfade(playback, 'run', CROSSFADE_DURATION * 0.75)
       playback.laneDirection = 0
     }
@@ -1135,7 +1153,7 @@ export function advanceAnimationPlayback(
     if (playback.activeId !== snapshot.id && playback.blend >= 0.99) {
       // Soft crossfade into jump/hit/death from locomotion.
       if (snapshot.id !== 'run' || playback.activeId === 'idle') {
-        beginCrossfade(playback, snapshot.id, snapshot.id.startsWith('jump') ? 0.06 : CROSSFADE_DURATION)
+        beginCrossfade(playback, snapshot.id, snapshot.id.startsWith('jump') ? 0.045 : CROSSFADE_DURATION)
         playback.activeTime = snapshot.time
       } else {
         playback.activeId = snapshot.id

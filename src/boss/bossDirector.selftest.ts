@@ -1,6 +1,12 @@
 import {
   BOSS_ATTACK_KINDS,
+  BOSS_INTRO_SECONDS,
+  BOSS_MIN_LANE_RESPONSE_SECONDS,
+  BOSS_MIN_WARNING_SECONDS,
+  BOSS_SURVIVAL_SECONDS,
+  BOSS_WINDOW_PREVIEW_SECONDS,
   advanceBossEncounter,
+  chooseBossSafeLane,
   createBossEncounterState,
   createWatchingThreadBossPlan,
   getBossFrame,
@@ -36,11 +42,76 @@ export function runBossDirectorSelfTest(): BossDirectorSelfTestResult {
     if (first.attacks.map((attack) => attack.kind).join(',') !== BOSS_ATTACK_KINDS.join(',')) {
       problems.push(`${seed}: required attack order changed`)
     }
+    if (first.introSeconds !== BOSS_INTRO_SECONDS) {
+      problems.push(`${seed}: protected introduction timing changed`)
+    }
+    if (first.survivalAtSeconds !== BOSS_SURVIVAL_SECONDS) {
+      problems.push(`${seed}: encounter no longer ends at the established victory boundary`)
+    }
+
+    const introFrame = getBossFrame(first, {
+      elapsedSeconds: first.introSeconds - 0.001,
+      status: 'running',
+      failedAtSeconds: null,
+    })
+    if (introFrame.stage !== 'intro' || introFrame.dangerWindow !== null || introFrame.blockedLanes.length > 0) {
+      problems.push(`${seed}: damaging boss state leaked into the protected introduction`)
+    }
+
+    let routeLane: 0 | 1 | 2 = 1
+    let previousWindowStart = Number.NEGATIVE_INFINITY
     for (const attack of first.attacks) {
-      for (const window of attack.windows) {
+      if (attack.telegraphSeconds < BOSS_MIN_WARNING_SECONDS) {
+        problems.push(`${seed}: ${attack.id} warning is too short`)
+      }
+      const warningFrame = getBossFrame(first, {
+        elapsedSeconds: attack.startSeconds + 0.001,
+        status: 'running',
+        failedAtSeconds: null,
+      })
+      if (warningFrame.stage !== 'telegraph' || warningFrame.dangerWindow !== null || warningFrame.blockedLanes.length > 0) {
+        problems.push(`${seed}: ${attack.id} warning activates collision early`)
+      }
+
+      for (const [windowIndex, window] of attack.windows.entries()) {
         if (window.safeLanes.length === 0) problems.push(`${seed}: ${window.id} has no safe lane`)
         if (window.blockedLanes.length >= 3) problems.push(`${seed}: ${window.id} blocks every lane`)
+        if (window.endSeconds - window.startSeconds + 0.001 < BOSS_MIN_LANE_RESPONSE_SECONDS) {
+          problems.push(`${seed}: ${window.id} has too little response time`)
+        }
+        const selectedLane = chooseBossSafeLane(window, routeLane)
+        if (!window.safeLanes.includes(selectedLane) || window.blockedLanes.includes(selectedLane)) {
+          problems.push(`${seed}: ${window.id} has no valid ground-safe route`)
+        }
+        if (Math.abs(selectedLane - routeLane) > 1) {
+          problems.push(`${seed}: ${window.id} requires an outer-to-outer cut`)
+        }
+        if (selectedLane !== routeLane && window.startSeconds - previousWindowStart + 0.001 < BOSS_MIN_LANE_RESPONSE_SECONDS) {
+          problems.push(`${seed}: ${window.id} requires lane changes too close together`)
+        }
+        if (window.laneThreats.some((threat) => threat.lane === selectedLane)) {
+          problems.push(`${seed}: ${window.id} marks its declared safe lane as dangerous`)
+        }
+
+        const nextWindow = attack.windows[windowIndex + 1]
+        if (
+          nextWindow
+          && nextWindow.safeLanes[0] !== window.safeLanes[0]
+          && window.endSeconds - window.startSeconds + 0.001 < BOSS_WINDOW_PREVIEW_SECONDS
+        ) {
+          problems.push(`${seed}: ${window.id} cannot preview the next safe-lane change`)
+        }
+        routeLane = selectedLane
+        previousWindowStart = window.startSeconds
       }
+    }
+
+    const opening = first.attacks[0]
+    if (opening.safeRoute.some((lane) => lane !== 1)) {
+      problems.push(`${seed}: first attack does not hold one easy centre safe lane`)
+    }
+    if (opening.windows.some((window) => window.jumpClearableLanes.length > 0)) {
+      problems.push(`${seed}: first attack incorrectly teaches a simultaneous jump response`)
     }
 
     let survived = createBossEncounterState()

@@ -28,6 +28,11 @@ function clamp01(value: number) {
   return THREE.MathUtils.clamp(value, 0, 1)
 }
 
+function smoothstep(value: number) {
+  const clamped = clamp01(value)
+  return clamped * clamped * (3 - 2 * clamped)
+}
+
 function wrappedZ(index: number, spacing: number, distance: number, start = 5) {
   const distanceBehindFront = ((index * spacing - distance) % TUNNEL_SPAN + TUNNEL_SPAN) % TUNNEL_SPAN
   return start - distanceBehindFront
@@ -37,15 +42,41 @@ function setInstance(
   mesh: THREE.InstancedMesh,
   index: number,
   dummy: THREE.Object3D,
-  position: readonly [number, number, number],
-  rotation: readonly [number, number, number],
-  scale: readonly [number, number, number],
+  px: number,
+  py: number,
+  pz: number,
+  rx: number,
+  ry: number,
+  rz: number,
+  sx: number,
+  sy: number,
+  sz: number,
 ) {
-  dummy.position.set(...position)
-  dummy.rotation.set(...rotation)
-  dummy.scale.set(...scale)
+  dummy.position.set(px, py, pz)
+  dummy.rotation.set(rx, ry, rz)
+  dummy.scale.set(sx, sy, sz)
   dummy.updateMatrix()
   mesh.setMatrixAt(index, dummy.matrix)
+}
+
+function mix(calm: number, pressure: number, collapse: number, calmWeight: number, pressureWeight: number, collapseWeight: number) {
+  return calm * calmWeight + pressure * pressureWeight + collapse * collapseWeight
+}
+
+function setPhaseColor(
+  target: THREE.Color,
+  calm: THREE.Color,
+  pressure: THREE.Color,
+  collapse: THREE.Color,
+  calmWeight: number,
+  pressureWeight: number,
+  collapseWeight: number,
+) {
+  target.setRGB(
+    mix(calm.r, pressure.r, collapse.r, calmWeight, pressureWeight, collapseWeight),
+    mix(calm.g, pressure.g, collapse.g, calmWeight, pressureWeight, collapseWeight),
+    mix(calm.b, pressure.b, collapse.b, calmWeight, pressureWeight, collapseWeight),
+  )
 }
 
 /**
@@ -81,117 +112,188 @@ export function PhaseEnvironment({ snapshot, distance }: PhaseEnvironmentProps) 
     const instability = clamp01(visual.architectureInstability)
     const activity = clamp01(visual.threadActivity)
     const density = clamp01(visual.environmentDensity)
-    const pressureMix = clamp01(visual.lightingReactivity * 1.18)
-    const collapseMix = clamp01((instability - 0.16) / 0.62)
-    const ribThickness = 0.12 + density * 0.095
+    const collapseWeight = smoothstep((instability - 0.18) / 0.6)
+    const pressureRise = smoothstep((density - 0.24) / 0.34)
+    const pressureWeight = pressureRise * (1 - collapseWeight)
+    const calmWeight = Math.max(0, 1 - pressureWeight - collapseWeight)
 
     for (let index = 0; index < RIB_COUNT; index += 1) {
       const z = wrappedZ(index, 9, distance)
       const alternate = index % 2 === 0 ? -1 : 1
-      const seededLean = Math.sin(index * 2.17 + 0.6) * 0.12
-      const lean = instability * (alternate * 0.17 + seededLean)
-      const fracture = collapseMix * (0.08 + (index % 4) * 0.025)
-      const gap = collapseMix * (0.08 + (index % 3) * 0.055)
-      const fall = collapseMix * ((index * 5) % 4) * 0.055
+      const calmOn = index % 2 === 0 ? 1 : 0.001
+      const leftOpen = index % 5 === 1 ? 0.001 : 1
+      const rightOpen = index % 4 === 2 ? 0.001 : 1
+      const upperLeftOpen = index % 3 === 0 ? 0.001 : 1
+      const upperRightOpen = index % 4 === 0 ? 0.001 : 1
+      const breakAmount = 0.15 + (index % 4) * 0.085
+      const leftFall = (index % 3) * 0.22
+      const rightRise = ((index + 1) % 3) * 0.16
       const base = index * RIB_PARTS
 
-      setInstance(ribMesh, base, dummy,
-        [-5.05 + lean * 0.8, 3.38 - fall, z],
-        [0, 0, -0.2 + lean],
-        [ribThickness, 7.55, 0.28])
-      setInstance(ribMesh, base + 1, dummy,
-        [5.05 + lean * 0.55, 3.38 + fall * 0.45, z],
-        [0, 0, 0.2 + lean * 0.72],
-        [ribThickness, 7.55, 0.28])
-      setInstance(ribMesh, base + 2, dummy,
-        [-2.28 - gap, 6.96 - fall, z],
-        [0, 0, -fracture + lean * 0.35],
-        [4.45, ribThickness, 0.28])
-      setInstance(ribMesh, base + 3, dummy,
-        [2.28 + gap, 6.96 + fall * 0.55, z],
-        [0, 0, fracture + lean * 0.24],
-        [4.45, ribThickness, 0.28])
+      // Calm is a broad, sparsely indexed archive. Pressure pulls the same
+      // ribs inward into a low canyon. Collapse drops alternating members and
+      // opens an asymmetric central weave toward the distant boss.
+      setInstance(
+        ribMesh, base, dummy,
+        mix(-5.72, -4.52, -5.28 - breakAmount, calmWeight, pressureWeight, collapseWeight),
+        mix(3.7, 3.25, 3.12 - leftFall, calmWeight, pressureWeight, collapseWeight), z,
+        0, 0,
+        mix(-0.12, -0.06, -0.24 - breakAmount * alternate, calmWeight, pressureWeight, collapseWeight),
+        mix(0.16 * calmOn, 0.24, 0.18 * leftOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(7.9 * calmOn, 6.9, 5.65 * leftOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.46, 0.32 * leftOpen, calmWeight, pressureWeight, collapseWeight),
+      )
+      setInstance(
+        ribMesh, base + 1, dummy,
+        mix(5.72, 4.52, 5.12 + breakAmount * 0.82, calmWeight, pressureWeight, collapseWeight),
+        mix(3.7, 3.25, 3.08 + rightRise, calmWeight, pressureWeight, collapseWeight), z,
+        0, 0,
+        mix(0.12, 0.06, 0.2 + breakAmount * 0.72, calmWeight, pressureWeight, collapseWeight),
+        mix(0.16 * calmOn, 0.24, 0.18 * rightOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(7.9 * calmOn, 6.9, 5.5 * rightOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.46, 0.32 * rightOpen, calmWeight, pressureWeight, collapseWeight),
+      )
+      setInstance(
+        ribMesh, base + 2, dummy,
+        mix(-2.72, -2.22, -3.25 - breakAmount, calmWeight, pressureWeight, collapseWeight),
+        mix(7.52, 5.82, 6.68 - leftFall, calmWeight, pressureWeight, collapseWeight), z,
+        0, 0,
+        mix(-0.02, -0.025, -0.18 - breakAmount, calmWeight, pressureWeight, collapseWeight),
+        mix(5.55 * calmOn, 4.45, (2.35 + breakAmount) * upperLeftOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.15 * calmOn, 0.22, 0.17 * upperLeftOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.46, 0.32 * upperLeftOpen, calmWeight, pressureWeight, collapseWeight),
+      )
+      setInstance(
+        ribMesh, base + 3, dummy,
+        mix(2.72, 2.22, 3.12 + breakAmount * 0.74, calmWeight, pressureWeight, collapseWeight),
+        mix(7.52, 5.82, 6.42 + rightRise, calmWeight, pressureWeight, collapseWeight), z,
+        0, 0,
+        mix(0.02, 0.025, 0.16 + breakAmount * 0.8, calmWeight, pressureWeight, collapseWeight),
+        mix(5.55 * calmOn, 4.45, (2.18 + breakAmount) * upperRightOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.15 * calmOn, 0.22, 0.17 * upperRightOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.46, 0.32 * upperRightOpen, calmWeight, pressureWeight, collapseWeight),
+      )
     }
     ribMesh.instanceMatrix.needsUpdate = true
 
-    const activeThreads = Math.round(5 + density * (THREAD_COUNT - 5))
     for (let index = 0; index < THREAD_COUNT; index += 1) {
-      const active = index < activeThreads ? 1 : 0.001
-      const side = index % 2 === 0 ? -1 : 1
-      const block = index % 5 === 0
-      const motion = Math.sin(distance * 0.035 * (0.5 + activity) + index * 1.73)
-      const z = wrappedZ(index, 4.55, distance * (1 + activity * 0.08), 3)
-      const x = side * (4.42 + (index % 4) * 0.25 + motion * activity * 0.16)
-      const y = 1.05 + (index % 6) * 0.87 + motion * activity * 0.14
-      setInstance(threadMesh, index, dummy,
-        [x, y, z],
-        [0, side * (-0.2 - activity * 0.08), side * (0.025 + motion * activity * 0.05)],
-        [active * (block ? 1.55 : 0.86 + (index % 3) * 0.24), active * (block ? 0.33 : 0.045), active * 0.11])
+      const calmActive = index < 8 ? 1 : 0.001
+      const calmSide = index % 2 === 0 ? -1 : 1
+      const calmBay = Math.floor(index / 2)
+      const calmZ = wrappedZ(calmBay, 27, distance, 2) - (index % 2) * 0.55
+      const calmX = calmSide * (5.22 + (calmBay % 2) * 0.24)
+      const calmY = 1.45 + (calmBay % 3) * 1.48
+
+      const pressureBridge = index >= 24
+      const pressureStack = pressureBridge ? index - 24 : Math.floor(index / 6)
+      const pressureSlot = index % 6
+      const pressureLevel = pressureSlot % 3
+      const pressureSide = pressureSlot < 3 ? -1 : 1
+      const pressureZ = wrappedZ(pressureStack, 29.5, distance, 3) - pressureLevel * 0.62
+      const pressureX = pressureBridge ? 0 : pressureSide * (4.14 + pressureLevel * 0.08)
+      const pressureY = pressureBridge ? 5.18 : 1.18 + pressureLevel * 1.22
+
+      const collapseBridge = index >= 24
+      const collapseActive = index < 16 || index >= 26 ? 1 : 0.001
+      const collapseSide = index % 2 === 0 ? -1 : 1
+      const collapseBand = collapseBridge ? index - 24 : Math.floor(index / 2)
+      const collapseZ = wrappedZ(collapseBand, 18, distance, 3.5) - (index % 3) * 0.42
+      const collapseX = collapseBridge
+        ? collapseSide * (2.75 + (index % 2) * 0.35)
+        : collapseSide * (4.78 + (index % 4) * 0.22)
+      const collapseY = collapseBridge ? 6.18 + (index % 2) * 0.26 : 1.22 + (index % 4) * 1.18
+      const motion = Math.sin(distance * 0.02 + index * 1.73) * activity
+
+      setInstance(
+        threadMesh, index, dummy,
+        mix(calmX, pressureX, collapseX, calmWeight, pressureWeight, collapseWeight),
+        mix(calmY, pressureY, collapseY + motion * 0.06, calmWeight, pressureWeight, collapseWeight),
+        mix(calmZ, pressureZ, collapseZ, calmWeight, pressureWeight, collapseWeight),
+        0,
+        mix(calmSide * -0.18, pressureBridge ? 0 : pressureSide * -0.22, collapseSide * -0.18, calmWeight, pressureWeight, collapseWeight),
+        mix(calmSide * 0.025, pressureBridge ? (index % 2 ? 0.035 : -0.035) : pressureSide * 0.025, collapseSide * (0.22 + (index % 3) * 0.08), calmWeight, pressureWeight, collapseWeight),
+        mix(calmActive * (1.46 + (calmBay % 2) * 0.34), pressureBridge ? 7.7 : 1.58 + pressureLevel * 0.12, collapseActive * (collapseBridge ? 2.12 : 1.02 + (index % 3) * 0.28), calmWeight, pressureWeight, collapseWeight),
+        mix(calmActive * 0.24, pressureBridge ? 0.14 : 0.31, collapseActive * 0.075, calmWeight, pressureWeight, collapseWeight),
+        mix(calmActive * 0.13, pressureBridge ? 0.22 : 0.18, collapseActive * 0.15, calmWeight, pressureWeight, collapseWeight),
+      )
     }
     threadMesh.instanceMatrix.needsUpdate = true
 
-    const fractureStrength = clamp01((instability - 0.12) / 0.66)
     for (let index = 0; index < FRACTURE_COUNT; index += 1) {
-      const active = index < Math.round(FRACTURE_COUNT * fractureStrength) ? fractureStrength : 0.001
+      const active = index % 5 === 4 ? 0.001 : collapseWeight
       const side = index % 2 === 0 ? -1 : 1
-      const z = wrappedZ(index, 5.15, distance * 1.035, 4)
-      const x = side * (3.12 + (index % 3) * 0.34)
-      const slant = side * (0.48 + (index % 4) * 0.13)
-      setInstance(fractureMesh, index, dummy,
-        [x, 0.035, z],
-        [0, slant, 0],
-        [active * (0.62 + (index % 4) * 0.17), active * 0.025, active * 0.08])
+      const cluster = Math.floor(index / 4)
+      const slot = index % 4
+      const overhead = slot === 3
+      const z = wrappedZ(cluster, 21, distance * 1.01, 4) - slot * 0.48
+      const x = overhead ? side * 2.86 : side * (4.52 + slot * 0.38)
+      const y = overhead ? 6.05 + (cluster % 2) * 0.34 : 0.92 + slot * 1.52
+      setInstance(
+        fractureMesh, index, dummy,
+        x, y, z,
+        0, side * (0.16 + slot * 0.08), side * (0.34 + slot * 0.13),
+        active * (overhead ? 2.18 : 0.92 + slot * 0.26),
+        active * (overhead ? 0.12 : 0.075),
+        active * 0.18,
+      )
     }
     fractureMesh.instanceMatrix.needsUpdate = true
 
     for (let index = 0; index < LANE_ACCENT_COUNT; index += 1) {
+      const active = index < 12 ? 1 : 0.001
       const divider = index % 2 === 0 ? -1.125 : 1.125
       const segment = Math.floor(index / 2)
-      const z = wrappedZ(segment, 5.25, distance, 5.5)
-      setInstance(laneMesh, index, dummy,
-        [divider, 0.062, z],
-        [0, 0, 0],
-        [0.032, 0.018, 1.55 + visual.speedFeedback * 0.38])
+      const z = wrappedZ(segment, 15.5, distance, 5.5)
+      setInstance(
+        laneMesh, index, dummy,
+        divider, 0.062, z,
+        0, 0, 0,
+        active * 0.027, active * 0.014, active * (1.72 + visual.speedFeedback * 0.24),
+      )
     }
     laneMesh.instanceMatrix.needsUpdate = true
 
     if (ribMaterial.current) {
-      ribMaterial.current.color.copy(CALM_RIB).lerp(PRESSURE_RIB, pressureMix).lerp(COLLAPSE_RIB, collapseMix)
-      ribMaterial.current.emissive.copy(CALM_RIB).lerp(COLLAPSE_RIB, collapseMix)
-      ribMaterial.current.emissiveIntensity = 0.14 + visual.lightingReactivity * 0.42
+      setPhaseColor(ribMaterial.current.color, CALM_RIB, PRESSURE_RIB, COLLAPSE_RIB, calmWeight, pressureWeight, collapseWeight)
+      setPhaseColor(ribMaterial.current.emissive, CALM_RIB, PRESSURE_RIB, COLLAPSE_RIB, calmWeight, pressureWeight, collapseWeight)
+      ribMaterial.current.emissiveIntensity = mix(0.1, 0.24, 0.18, calmWeight, pressureWeight, collapseWeight)
     }
     if (threadMaterial.current) {
-      threadMaterial.current.color.copy(CALM_THREAD).lerp(PRESSURE_THREAD, pressureMix).lerp(COLLAPSE_THREAD, collapseMix)
-      threadMaterial.current.opacity = 0.38 + activity * 0.34
+      setPhaseColor(threadMaterial.current.color, CALM_THREAD, PRESSURE_THREAD, COLLAPSE_THREAD, calmWeight, pressureWeight, collapseWeight)
+      threadMaterial.current.opacity = mix(0.26, 0.5, 0.3, calmWeight, pressureWeight, collapseWeight)
     }
     if (fractureMaterial.current) {
-      fractureMaterial.current.color.copy(COLLAPSE_CRACK).lerp(COLLAPSE_THREAD, collapseMix * 0.55)
-      fractureMaterial.current.opacity = fractureStrength * 0.72
+      fractureMaterial.current.color.copy(COLLAPSE_CRACK).lerp(COLLAPSE_THREAD, collapseWeight * 0.58)
+      fractureMaterial.current.opacity = collapseWeight * 0.48
     }
-    if (laneMaterial.current) laneMaterial.current.opacity = 0.18 + visual.speedFeedback * 0.2
+    if (laneMaterial.current) laneMaterial.current.opacity = mix(0.08, 0.1, 0.16, calmWeight, pressureWeight, collapseWeight)
     if (phaseLight.current) {
-      phaseLight.current.color.copy(CALM_THREAD).lerp(PRESSURE_THREAD, pressureMix).lerp(COLLAPSE_THREAD, collapseMix)
-      phaseLight.current.intensity = 0.35 + visual.lightingReactivity * 2.2
+      setPhaseColor(phaseLight.current.color, CALM_THREAD, PRESSURE_THREAD, COLLAPSE_THREAD, calmWeight, pressureWeight, collapseWeight)
+      phaseLight.current.intensity = mix(0.28, 1.25, 0.88, calmWeight, pressureWeight, collapseWeight)
     }
 
-    const bossPresence = clamp01(visual.bossPresence) * (snapshot.bossReady ? 0 : 1)
+    const rawBossPresence = clamp01(visual.bossPresence) * collapseWeight * (snapshot.bossReady ? 0 : 1)
+    const bossPresence = rawBossPresence > 0.015 ? 0.24 + rawBossPresence * 0.76 : 0
     bossRoot.visible = bossPresence > 0.015
-    bossRoot.position.set(0, 4.25 + bossPresence * 0.35, -84 + bossPresence * 22)
-    bossRoot.rotation.z = Math.sin(distance * 0.012) * 0.08 * bossPresence
-    bossRoot.scale.setScalar(0.34 + bossPresence * 0.9)
+    bossRoot.position.set(0, 4.45 + bossPresence * 0.28, -52 + bossPresence * 8)
+    bossRoot.rotation.z = Math.sin(distance * 0.006) * 0.025 * bossPresence
+    bossRoot.scale.setScalar(0.72 + bossPresence * 1.1)
     if (bossIris.current) {
       bossIris.current.emissiveIntensity = 0.35 + bossPresence * 1.45
       bossIris.current.opacity = bossPresence * 0.9
     }
-    for (const loop of bossLoops.current) loop.opacity = bossPresence * 0.54
+    for (const loop of bossLoops.current) loop.opacity = bossPresence * 0.4
 
     for (let index = 0; index < BOSS_FRAGMENT_COUNT; index += 1) {
-      const angle = (index / BOSS_FRAGMENT_COUNT) * Math.PI * 2 + distance * 0.008
-      const radius = 2.75 + (index % 3) * 0.22
-      setInstance(fragmentMesh, index, dummy,
-        [Math.cos(angle) * radius, Math.sin(angle) * radius * 0.64, (index % 2) * 0.16],
-        [0.12 * index, angle, angle * 0.34],
-        [0.62 + (index % 2) * 0.28, 0.18, 0.14])
+      const angle = (index / BOSS_FRAGMENT_COUNT) * Math.PI * 2
+      const breathing = Math.sin(distance * 0.006 + index * 1.4) * 0.035
+      const radius = 2.82 + (index % 3) * 0.18 + breathing
+      setInstance(
+        fragmentMesh, index, dummy,
+        Math.cos(angle) * radius, Math.sin(angle) * radius * 0.7, (index % 2) * 0.12,
+        0, angle * 0.12, angle + Math.PI / 2,
+        0.76 + (index % 2) * 0.28, 0.11, 0.16,
+      )
     }
     fragmentMesh.instanceMatrix.needsUpdate = true
   })
