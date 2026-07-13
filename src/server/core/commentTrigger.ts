@@ -23,15 +23,16 @@ export async function processCommentCreate(
   const evaluation = evaluateCommentVote(event, {
     dailyPostId: config.postId,
     blockedAuthorNames,
+    now: () => now,
   })
   if (!evaluation.eligible) return { status: 'ignored', reason: evaluation.reason }
 
-  // A delayed trigger from a previous UTC day must not enter today's tally.
+  // A delayed trigger from a previous UTC day must not enter today's tally.    
   if (evaluation.utcDay !== config.date) {
     return { status: 'ignored', reason: 'outside-voting-day' }
   }
 
   const result = await recordVote(redis, evaluation)
-  if (!result.recorded) return { status: 'duplicate', reason: result.reason }
+  if (!result.recorded) return { status: 'duplicate', reason: result.reason }   
   return { status: 'recorded', themeKey: evaluation.themeKey, tally: result.tally }
 }

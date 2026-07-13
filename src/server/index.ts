@@ -4,8 +4,8 @@ import { Hono } from 'hono'
 import { runRedisRoundtrip } from './core/redisHealth'
 import { processCommentCreate } from './core/commentTrigger'
 import type { CommentCreateEvent } from './core/voteEligibility'
-import { runDailyRollover, ensureCurrentDailyRunConfig, utcDayOf } from './core/dailyScheduler'
-import { getCurrentDailyRunConfig, getVoteTallies, getProfile, saveProfile, getLeaderboard, addToLeaderboard, markRunSubmitted } from './core/voteStore'
+import { runDailyRollover, initializeOrReplaceVotingPost } from './core/dailyScheduler'
+import { getCurrentDailyRunConfig, getVoteTallies, getProfile, saveProfile, getLeaderboard, addToLeaderboard, markRunSubmitted, voteKeys } from './core/voteStore'
 import { getTodayRunConfig as getLocalTodayRunConfig, getDailySeed, normalizeDailyDate } from '../domain/dailyRun'
 import { defaultProfile } from '../domain/profile'
 import type { DailyRunConfig, CommandVoteCounts } from '../domain/dailyRun'
@@ -24,14 +24,19 @@ function convertBackendConfigToFrontend(stored: any, date?: string): DailyRunCon
   }
 }
 
-function convertVoteTallyToCommandCounts(tally: any): CommandVoteCounts {
+async function convertVoteTallyToCommandCounts(
+  redis: Pick<typeof import('./core/voteStore'), 'hGetAll'>,
+  date: string
+): Promise<CommandVoteCounts> {
+  const tally = await getVoteTallies(redis, date)
+  const voters = await redis.hGetAll(voteKeys.voters(date))
   return {
     curse: { cats: tally.curse_cats || 0 },
     trap: { drama: tally.trap_drama || 0 },
     bless: { wholesome: tally.bless_wholesome || 0 },
     mutate: { alien: tally.mutate_alien || 0 },
     total: Object.values(tally).reduce((a, b) => (a as number) + (b as number), 0),
-    uniqueVoters: 0,
+    uniqueVoters: Object.keys(voters).length,
   }
 }
 
@@ -54,8 +59,16 @@ app.get('/api/community-results', async (c) => {
   const dateParam = c.req.query('date')
   const date = dateParam ? normalizeDailyDate(dateParam) : normalizeDailyDate()
   const storedConfig = await getCurrentDailyRunConfig(redis)
-  const tally = storedConfig ? await getVoteTallies(redis, storedConfig.date) : {}
-  const votes = convertVoteTallyToCommandCounts(tally)
+  const votes = storedConfig 
+    ? await convertVoteTallyToCommandCounts(redis, storedConfig.date)
+    : {
+        curse: { cats: 0 },
+        trap: { drama: 0 },
+        bless: { wholesome: 0 },
+        mutate: { alien: 0 },
+        total: 0,
+        uniqueVoters: 0,
+      }
   const tomorrow = getLocalTodayRunConfig(normalizeDailyDate(new Date(Date.now() + 86400000)))
   return c.json({
     sourceDate: date,
@@ -116,7 +129,7 @@ app.post('/internal/menu/initialize-voting-post', async (c) => {
     const body = await c.req.json()
     const postId = body.postId
     if (!postId) throw new Error('No postId provided')
-    const config = await ensureCurrentDailyRunConfig(redis, postId, new Date())
+    const config = await initializeOrReplaceVotingPost(redis, postId, new Date())
     return c.json({ 
       showToast: { text: `ThreadRunner voting post initialized: ${config.postId}`, appearance: 'success' } 
     })

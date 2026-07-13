@@ -131,39 +131,38 @@ export interface RolloverResult {
 export async function runDailyRollover(
   redis: VoteRedisLike,
   now: Date = new Date(),
-  maxAttempts = 5,
+  maxAttemptsPerDay = 5,
 ): Promise<RolloverResult> {
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const current = await getCurrentDailyRunConfig(redis)
-    if (!current) return { status: 'ignored', reason: 'no-active-daily-run' }
-    if (current.lockedAt) return { status: 'ignored', reason: 'already-locked' }
-    
-    const todayUtc = utcDayOf(now.getTime())
-    if (current.date >= todayUtc) return { status: 'ignored', reason: 'day-not-finished' }
+  let lastArchived: StoredDailyRunConfig | undefined
+  let currentConfig = await getCurrentDailyRunConfig(redis)
+  if (!currentConfig) return { status: 'ignored', reason: 'no-active-daily-run' }
 
-    // Start transaction watching current config
-    const transaction = await redis.watch(voteKeys.currentConfig)
-    
-    // Re-read to confirm it's unchanged
-    const currentAfterWatch = await getCurrentDailyRunConfig(redis)
-    if (!currentAfterWatch || currentAfterWatch.date !== current.date || currentAfterWatch.lockedAt) {
-      await transaction.discard()
-      continue // Retry if something changed
-    }
+  const todayUtc = utcDayOf(now.getTime())
+  while (currentConfig.date < todayUtc) {
+    if (currentConfig.lockedAt) break
+    const dayToArchive = currentConfig.date
+    const tallyKey = voteKeys.tally(dayToArchive)
+    const votersKey = voteKeys.voters(dayToArchive)
+    let succeeded = false
 
-    // Process all missed days up to today
-    let lastArchived: StoredDailyRunConfig | undefined
-    let nextConfig: StoredDailyRunConfig = currentAfterWatch
+    for (let attempt = 0; attempt < maxAttemptsPerDay; attempt += 1) {
+      const transaction = await redis.watch(voteKeys.currentConfig, tallyKey, votersKey)
+      const watchedConfig = await getCurrentDailyRunConfig(redis)
+      
+      // Check if config changed since we started
+      if (!watchedConfig || watchedConfig.date !== dayToArchive || watchedConfig.lockedAt) {
+        await transaction.discard()
+        // Refresh currentConfig and continue loop
+        currentConfig = await getCurrentDailyRunConfig(redis)
+        if (!currentConfig) return { status: 'ignored', reason: 'no-active-daily-run' }
+        break
+      }
 
-    await transaction.multi()
-    
-    while (nextConfig.date < todayUtc) {
-      const voteTally = await getVoteTallies(redis, nextConfig.date)
-      const voters = await redis.hGetAll(voteKeys.voters(nextConfig.date))
-      const recentWinners = await getRecentWinners(redis, nextConfig.date)
+      // Read tally/voters AFTER watch to ensure atomicity
+      const voteTally = await getVoteTallies(redis, dayToArchive)
+      const voters = await redis.hGetAll(votersKey)
+      const recentWinners = await getRecentWinners(redis, dayToArchive)
 
-      // Zero-vote day: no election happened. The previous winner keeps the crown;
-      // with no history at all, fall back to the default theme.
       const totalVotes = THEME_KEYS.reduce((sum, key) => sum + (voteTally[key] ?? 0), 0)
       const selection: WinnerSelection =
         totalVotes === 0
@@ -174,39 +173,56 @@ export async function runDailyRollover(
               tieBreakApplied: false,
               finalists: [],
             }
-          : selectWinningTheme(voteTally, recentWinners, `${nextConfig.postId}${nextConfig.date}`)
+          : selectWinningTheme(voteTally, recentWinners, `${watchedConfig.postId}${dayToArchive}`)
       const archived: StoredDailyRunConfig = {
-        ...nextConfig,
+        ...watchedConfig,
         voteTally,
         uniqueVoters: Object.keys(voters).length,
         winningTheme: selection.winningTheme,
         tieBreakApplied: selection.tieBreakApplied,
         lockedAt: now.toISOString(),
       }
+      const nextDate = addUtcDays(dayToArchive, 1)
+      const nextConfig = createOpenDailyRunConfig(nextDate, watchedConfig.postId, selection.winningTheme)
 
+      await transaction.multi()
       await transaction.set(voteKeys.history(archived.date), JSON.stringify(archived))
-      lastArchived = archived
-      const nextDate = addUtcDays(nextConfig.date, 1)
       await transaction.del(voteKeys.tally(nextDate), voteKeys.voters(nextDate))
-      nextConfig = createOpenDailyRunConfig(nextDate, nextConfig.postId, selection.winningTheme)
       await transaction.set(voteKeys.currentConfig, JSON.stringify(nextConfig))
-      
-      // Update for next iteration of the loop (simulate what's in transaction)
-      currentAfterWatch.date = nextDate
-      currentAfterWatch.activeTheme = selection.winningTheme
-    }
 
-    try {
-      const replies = await transaction.exec()
-      if (replies === null) {
-        if (attempt === maxAttempts -1) throw new Error('Daily rollover transaction exhausted retries')
-        continue
+      try {
+        const replies = await transaction.exec()
+        if (replies === null) continue // Watch conflict, retry
+        succeeded = true
+        lastArchived = archived
+        currentConfig = nextConfig
+        break
+      } catch (error) {
+        if (attempt === maxAttemptsPerDay - 1) throw error
       }
-      return lastArchived ? { status: 'rolled-over', archived: lastArchived, current: nextConfig } : { status: 'ignored', reason: 'day-not-finished' }
-    } catch (error) {
-      if (attempt === maxAttempts - 1) throw error
     }
+    if (!succeeded) throw new Error(`Failed to rollover day ${dayToArchive} after ${maxAttemptsPerDay} attempts`)
   }
 
-  throw new Error('Daily rollover transaction exhausted retries')
+  return lastArchived 
+    ? { status: 'rolled-over', archived: lastArchived, current: currentConfig } 
+    : { status: 'ignored', reason: currentConfig.date >= todayUtc ? 'day-not-finished' : 'already-locked' }
+}
+
+/**
+ * Initializes OR replaces the current voting post with a new one.
+ * Creates a new current config for today's UTC day with the new postId,
+ * keeping the current active theme if a config already exists.
+ */
+export async function initializeOrReplaceVotingPost(
+  redis: VoteRedisLike,
+  postId: string,
+  now: Date = new Date(),
+): Promise<StoredDailyRunConfig> {
+  const todayUtc = utcDayOf(now.getTime())
+  const existingConfig = await getCurrentDailyRunConfig(redis)
+  const activeTheme = existingConfig?.activeTheme ?? DEFAULT_THEME
+  const newConfig = createOpenDailyRunConfig(todayUtc, postId, activeTheme)
+  await setCurrentDailyRunConfig(redis, newConfig)
+  return newConfig
 }
