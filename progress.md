@@ -236,3 +236,10 @@ Current branch: `feature/signature-experience`. Starting commit: `a5b8e7d3d83d34
 - `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` passed. Build output: 1,248.29 kB JavaScript / 353.50 kB gzip, 35.35 kB CSS / 8.54 kB gzip, and 0.96 kB HTML / 0.56 kB gzip. The existing single-chunk warning remains.
 
 Current branch: `codex/final-completion-pass`. Starting commit: `b0b343bd4ce935fd1d8086e10207c6c9638e8662`. Awaiting the separate Grok animation branch before any character integration work.
+
+### Pre-Grok final integration - 2026-07-13
+- Created `integration/pre-grok-final` from verified `origin/main` `b0b343bd4ce935fd1d8086e10207c6c9638e8662`, then applied the completion fix followed by the authored Thread Cat animation commit.
+- The domain-test resolution retains the 3,600-frame victory freeze and successful-run persistence/idempotency coverage, and adds authored animation assertions for state sampling, primary/secondary bone ownership, contact windows, lane reversal at every sampled percentage, jump states, death lock, reconstruction, and determinism.
+- The animation source lineage required its 61 animation type declarations, absent from `origin/main`; those declarations were restored unchanged so the committed animation-state and rig self-test compile. No gameplay, visual, platform, Devvit, or backend feature was added.
+- `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run check` passed. All 12 domain groups passed, including victory freeze, successful-run persistence, and authored Thread Cat rig animation checks. Production build remains 1,248.29 kB JavaScript / 353.50 kB gzip with the existing chunk-size warning.
+- Runtime limitation for this integration pass: the local Vite server started on port 5188, but the required in-app browser bridge was unavailable in this environment. Therefore normal-run, input, death/reconstruction, boss-completion freeze, Memory, and desktop/mobile visual QA were not re-executed or claimed for this pass; prior completion-pass browser evidence remains historical only.
