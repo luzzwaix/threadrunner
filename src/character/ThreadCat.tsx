@@ -1,10 +1,10 @@
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { applyThreadCatPose } from './animations'
+import { applyThreadCatPose, createAnimationPlaybackState } from './animations'
 import { THREAD_CAT_MUTATION_SOCKETS } from './mutations'
 import { createThreadCatRig, disposeThreadCatRig } from './rig'
-import type { ThreadCatProps, ThreadCatRuntime } from './types'
+import type { AnimationPlaybackState, ThreadCatProps, ThreadCatRuntime } from './types'
 
 type ThreadCatQaPose = 'run' | 'lane-left' | 'lane-right' | 'jump-anticipation' | 'jump-apex' | 'landing' | 'hit' | 'death'
 
@@ -31,6 +31,7 @@ function qaRuntime(model: ThreadCatRuntime, pose: ThreadCatQaPose | null | undef
 
 export function ThreadCat({ model, presentation = 'run', selectedMutationId, playerZ, awareness }: ThreadCatProps) {
   const root = useRef<THREE.Group>(null)
+  const playbackRef = useRef<AnimationPlaybackState>(createAnimationPlaybackState())
   const noGlow = import.meta.env.DEV && new URLSearchParams(window.location.search).has('threadcatNoGlow')
   const qaMode = import.meta.env.DEV && new URLSearchParams(window.location.search).has('qa')
   const bodyMaterial = useMemo(() => new THREE.MeshStandardMaterial({
@@ -107,7 +108,15 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
   useFrame((state, dt) => {
     if (!root.current) return
     const runtimeModel = qaRuntime(model, qaMode ? (window as ThreadCatQaWindow).__threadCatQaPose : null, state.clock.elapsedTime)
-    const metrics = applyThreadCatPose(rig.bones, runtimeModel, presentation, state.clock.elapsedTime, dt, awareness)
+    const metrics = applyThreadCatPose(
+      rig.bones,
+      runtimeModel,
+      presentation,
+      state.clock.elapsedTime,
+      dt,
+      awareness,
+      playbackRef.current,
+    )
     const showcase = presentation !== 'run'
     const baseScale = presentation === 'memory' ? 0.82 : presentation === 'reveal' ? 0.77 : 0.62
     const pickup = THREE.MathUtils.clamp(runtimeModel.pop / 0.4, 0, 1)
@@ -115,6 +124,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
     const restartRecovery = showcase ? 0 : runtimeModel.restartPulse
     const airborneStretch = runtimeModel.jumpY > 0 ? Math.min(0.13, Math.abs(runtimeModel.jumpV) * 0.011) : 0
     const squash = metrics.landing * 0.16 + metrics.anticipation * 0.09
+    // Visual root only — never mutates model.playerX / jumpY / lane gameplay authority.
     const rootX = runtimeModel.playerX - metrics.deathProgress * 0.06 * metrics.collisionSide
     root.current.position.set(rootX, 0.72 + runtimeModel.jumpY + metrics.bob - metrics.deathProgress * 0.18, playerZ)
     root.current.rotation.z = showcase

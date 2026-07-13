@@ -1,4 +1,5 @@
 import type { MutationId } from '../domain/mutations'
+import type { ThreadCatBoneName } from './rig'
 
 export type ThreadCatPresentation = 'run' | 'reveal' | 'memory' | 'idle'
 export type ThreadCatMode = 'running' | 'dying' | 'dead' | 'restarting'
@@ -42,4 +43,64 @@ export interface ThreadCatProps {
   readonly selectedMutationId?: MutationId | null
   readonly playerZ: number
   readonly awareness?: ThreadCatAwareness | null
+}
+
+/** Authored primary locomotion / action states. Priority is resolved separately. */
+export type AnimationStateId =
+  | 'idle'
+  | 'run'
+  | 'laneLeft'
+  | 'laneRight'
+  | 'jumpAnticipation'
+  | 'jumpRise'
+  | 'jumpApex'
+  | 'jumpFall'
+  | 'jumpLand'
+  | 'hitLeft'
+  | 'hitRight'
+  | 'balanceLoss'
+  | 'death'
+  | 'reconstruction'
+
+export type EulerPose = readonly [number, number, number]
+
+export type BonePose = {
+  readonly rotation: EulerPose
+  readonly positionY?: number
+}
+
+/** Primary-body pose map. Secondary bones are owned by procedural overlays. */
+export type PoseMap = Partial<Record<ThreadCatBoneName, BonePose>>
+
+export type AnimationStateSnapshot = {
+  readonly id: AnimationStateId
+  readonly time: number
+  readonly normalized: number
+  readonly duration: number
+  readonly runPhase: number
+  readonly collisionSide: number
+  readonly laneDirection: number
+  readonly grounded: boolean
+  readonly airborne: number
+  readonly anticipation: number
+  readonly landing: number
+  readonly deathProgress: number
+  readonly runWeight: number
+  readonly switchIntent: number
+  readonly bob: number
+  readonly phase: number
+}
+
+export type AnimationPlaybackState = {
+  activeId: AnimationStateId
+  activeTime: number
+  runPhase: number
+  laneDirection: number
+  prevSwitchPulse: number
+  prevSwitchDirection: number
+  blendFrom: PoseMap | null
+  blend: number
+  blendDuration: number
+  lastSampledPose: PoseMap
+  lockedDeath: boolean
 }
