@@ -1918,6 +1918,21 @@ const HAZARD_LABELS: Record<HazardKind, string> = {
   orbiting_shards: 'Orbiting Shards',
 }
 
+function deathPresentationLabel(model: GameModel) {
+  if (model.bossStarted && model.bossState.status === 'failed') {
+    const failedAtSeconds = model.bossState.failedAtSeconds ?? model.bossState.elapsedSeconds
+    const failureFrame = getBossFrame(model.bossPlan, {
+      ...model.bossState,
+      elapsedSeconds: failedAtSeconds,
+      status: 'running',
+    })
+    if (failureFrame.attack) {
+      return `WATCHING THREAD — ${failureFrame.attack.kind.replaceAll('_', ' ').toUpperCase()}`
+    }
+  }
+  return model.deathCause ? HAZARD_LABELS[model.deathCause] : 'The Thread'
+}
+
 function audioCueForEvent(event: GameEvent): AudioCue | null {
   switch (event.kind) {
     case 'pickup': return 'echo'
@@ -1999,6 +2014,7 @@ function App() {
   const [sceneReady, setSceneReady] = useState(false)
   const [muted, setMuted] = useState(() => threadRunnerAudio.getPreferences().muted)
   const communityReturnView = useRef<AppView>('today')
+  const runCommunityCount = useRef<number | null>(null)
   const memoryReturnView = useRef<'today' | 'reveal'>('today')
   const finalizedDeathEvent = useRef(0)
   const finalizedSuccessEvent = useRef(0)
@@ -2221,15 +2237,23 @@ function App() {
   }, [appView, model])
 
   const doRestart = useCallback(() => {
+    const voterCount = communityStatus === 'ready' ? communityResults?.votes.uniqueVoters : null
+    runCommunityCount.current = typeof voterCount === 'number' && Number.isSafeInteger(voterCount) && voterCount > 0
+      ? voterCount
+      : null
     if (model.dailyComplete) restart(model)
     else beginRestart(model)
     setRevealedMutation(null)
     setAppView('playing')
     publish()
-  }, [model, publish])
+  }, [communityResults, communityStatus, model, publish])
 
   const startRun = useCallback(() => {
     playButtonCue()
+    const voterCount = communityStatus === 'ready' ? communityResults?.votes.uniqueVoters : null
+    runCommunityCount.current = typeof voterCount === 'number' && Number.isSafeInteger(voterCount) && voterCount > 0
+      ? voterCount
+      : null
     if (model.mode === 'dead') beginRestart(model)
     else if (model.distance > 0 || model.mode === 'restarting') restart(model)
     if (!profileRef.current.seenOnboarding) {
@@ -2241,7 +2265,7 @@ function App() {
     setRevealedMutation(null)
     setAppView('playing')
     publish()
-  }, [model, playButtonCue, publish])
+  }, [communityResults, communityStatus, model, playButtonCue, publish])
 
   const openCommunity = useCallback((returnView: AppView) => {
     playButtonCue()
@@ -2482,6 +2506,21 @@ function App() {
   const pixelRatioCap = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1.4 : 1.65
   const phaseSnapshot = getRunPhaseSnapshot(model.phasePlan, model.distance)
   const bossFrame = getBossFrame(model.bossPlan, model.bossState)
+  const presentedDeathCause = deathPresentationLabel(model)
+  const communityCalloutElapsed = model.runElapsedSeconds
+  const showCommunityCallout = appView === 'playing'
+    && hud.mode === 'running'
+    && !model.dailyComplete
+    && profile.seenOnboarding
+    && communityCalloutElapsed >= 0.35
+    && communityCalloutElapsed < 2.15
+  const communityCalloutOpacity = showCommunityCallout
+    ? Math.max(0, Math.min(
+      1,
+      (communityCalloutElapsed - 0.35) / 0.14,
+      (2.15 - communityCalloutElapsed) / 0.24,
+    ))
+    : 0
   const bossIntroOpacity = bossFrame.stage === 'intro'
     ? Math.max(0, Math.min(
       1,
@@ -2494,6 +2533,7 @@ function App() {
     <main
       className="game-shell"
       data-view={appView}
+      data-run-state={model.dailyComplete ? 'complete' : hud.mode}
       onTouchStart={(event) => {
         if (appView !== 'playing' || !event.touches[0]) return
         touchStart.current = [event.touches[0].clientX, event.touches[0].clientY]
@@ -2616,6 +2656,16 @@ function App() {
             <div className="eyebrow">DAILY RUN // {formatRunDate(dailyConfig.date)}</div>
             <div className="brand">THREADRUNNER</div>
           </div>
+          {showCommunityCallout && (
+            <div
+              className="run-community-callout"
+              data-testid="run-community-callout"
+              style={{ opacity: communityCalloutOpacity }}
+            >
+              <strong>{runCommunityCount.current ? `SHAPED BY ${runCommunityCount.current} REDDITORS` : 'COMMUNITY SHAPED THIS RUN'}</strong>
+              <span>YESTERDAY'S COMMENTS ARE LIVE</span>
+            </div>
+          )}
         </div>
         <div className={`score-lockup ${model.pop > 0 ? 'is-popping' : ''}`} aria-label={`Echo score ${hud.echo}`}>
           <span className="echo-gem" />
@@ -2687,7 +2737,7 @@ function App() {
 
       {appView === 'playing' && hud.mode === 'dying' && hud.deathSequenceMs >= 100 && hud.deathSequenceMs < 680 && (
         <section className="death-overlay death-moment death-cause-stage">
-          <div className="death-kicker">{hud.deathCause ? hud.deathCause.replaceAll('_', ' ').toUpperCase() : 'THREAD BROKEN'}</div>
+          <div className="death-kicker">{presentedDeathCause.toUpperCase()}</div>
         </section>
       )}
 
@@ -2728,7 +2778,7 @@ function App() {
         <section className="mutation-reveal" data-testid="mutation-reveal">
           <div className="reveal-cause">
             <span className="eyebrow">RUN {String(profile.totalRuns).padStart(3, '0')} // CAUSE OF DEATH</span>
-            <strong>{model.deathCause ? HAZARD_LABELS[model.deathCause] : 'The Thread'}</strong>
+            <strong>{presentedDeathCause}</strong>
             <p>Depth {Math.floor(model.distance)} · {model.echoesCollected} Echoes · {model.nearMisses} near misses</p>
           </div>
           <div className="reveal-copy">

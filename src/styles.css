@@ -419,6 +419,28 @@ button { font: inherit; }
   pointer-events: none;
 }
 
+.hud-top .brand-lockup { position: relative; }
+
+.run-community-callout {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 0 5px 11px;
+  border-left: 2px solid rgba(89, 231, 245, .76);
+  background: linear-gradient(90deg, rgba(8, 17, 37, .82), transparent);
+  pointer-events: none;
+}
+
+.run-community-callout strong,
+.run-community-callout span { display: block; font-weight: 900; letter-spacing: .14em; }
+.run-community-callout strong { color: #dffcff; font-size: 8px; }
+.run-community-callout span { margin-top: 2px; color: rgba(165, 213, 226, .68); font-size: 6px; }
+
+.game-shell[data-view="playing"][data-run-state="running"],
+.game-shell[data-view="playing"][data-run-state="running"] * { cursor: none; }
+
 .brand-lockup,
 .score-lockup {
   position: relative;
@@ -1311,6 +1333,9 @@ button { font: inherit; }
   .game-shell { min-height: 0; }
   .hud-top { padding: 18px; }
   .brand-mark { width: 36px; height: 36px; }
+  .run-community-callout { top: calc(100% + 6px); max-width: 196px; padding: 5px 0 4px 9px; }
+  .run-community-callout strong { font-size: 7px; }
+  .run-community-callout span { font-size: 5.5px; }
   .modifier-panel {
     left: 18px;
     top: 94px;
