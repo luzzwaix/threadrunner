@@ -1,6 +1,6 @@
 import type { EligibleVote } from './voteEligibility'
 import { THEME_KEYS, type ThemeKey } from './voteCommands'
-import type { ThreadRunnerProfileV1 } from '../../domain/profile'
+import { createDefaultProfile, migrateProfile, type ThreadRunnerProfileV1 } from '../../domain/profile'
 import type { LeaderboardEntry } from '../../platform/types'
 
 const PREFIX = 'threadrunner'
@@ -49,18 +49,111 @@ export async function getLeaderboard(redis: Pick<VoteRedisLike, 'get'>, limit: n
   return entries.slice(0, limit)
 }
 
-export async function addToLeaderboard(redis: Pick<VoteRedisLike, 'get' | 'set'>, entry: LeaderboardEntry): Promise<void> {
-  const current = await getLeaderboard(redis, 100)
-  const updated = [...current, entry].sort((a, b) => b.score - a.score).slice(0, 100)
-  await redis.set(voteKeys.leaderboard, JSON.stringify(updated))
+/** Thrown when a route requires a Devvit identity that request context does not have. */
+export class AuthenticationError extends Error {
+  constructor(message = 'Missing authenticated Devvit user') {
+    super(message)
+    this.name = 'AuthenticationError'
+  }
 }
 
-export async function markRunSubmitted(redis: Pick<VoteRedisLike, 'get' | 'set'>, runId: string): Promise<boolean> {
-  const key = voteKeys.runId(runId)
-  const exists = await redis.get(key)
-  if (exists) return false
-  await redis.set(key, '1')
-  return true
+/**
+ * Resolves the real authenticated Devvit user id for the current request.
+ * Never a query/body-supplied value — only the server context's own userId
+ * counts as identity. Throws AuthenticationError when logged out, which
+ * routes translate into a 401 JSON response.
+ */
+export function requireAuthenticatedUserId(userId: string | undefined | null): string {
+  if (!userId) throw new AuthenticationError()
+  return userId
+}
+
+/**
+ * Loads the profile belonging to the authenticated user only. The userId
+ * always comes from requireAuthenticatedUserId — never from a query string
+ * or the request body — so one user can never read another user's profile.
+ */
+export async function loadOwnedProfile(
+  redis: Pick<VoteRedisLike, 'get'>,
+  userId: string,
+): Promise<ThreadRunnerProfileV1> {
+  const stored = await getProfile(redis, userId)
+  return stored ?? createDefaultProfile()
+}
+
+/**
+ * Saves a profile under the authenticated user's own Redis key only, after
+ * migrating/validating the submitted shape through the same pure
+ * migrateProfile() used for legacy local-storage data. A malformed or
+ * partial payload is normalized rather than stored as-is.
+ */
+export async function saveOwnedProfile(
+  redis: Pick<VoteRedisLike, 'set'>,
+  userId: string,
+  rawProfile: unknown,
+): Promise<ThreadRunnerProfileV1> {
+  const migrated = migrateProfile(rawProfile)
+  await saveProfile(redis, userId, migrated)
+  return migrated
+}
+
+const LEADERBOARD_LIMIT = 100
+
+export type SubmitRunResult =
+  | { status: 'submitted'; leaderboard: LeaderboardEntry[] }
+  | { status: 'duplicate' }
+
+/**
+ * Atomically claims a runId and appends it to the leaderboard inside a
+ * single WATCH/MULTI/EXEC transaction, replacing the old GET-then-SET
+ * markRunSubmitted()+addToLeaderboard() pair (race-unsafe: two concurrent
+ * submissions of the same runId could both pass the GET check).
+ *
+ * The claim and the leaderboard write happen in the SAME transaction, so a
+ * WATCH conflict aborts both together — a runId is never left permanently
+ * "claimed" without a matching leaderboard entry. On conflict this retries
+ * from a fresh read, exactly like recordVote() above.
+ */
+export async function submitRunAtomically(
+  redis: VoteRedisLike,
+  entry: LeaderboardEntry,
+  maxAttempts = 5,
+): Promise<SubmitRunResult> {
+  const runKey = voteKeys.runId(entry.id)
+  const leaderboardKey = voteKeys.leaderboard
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const transaction = await redis.watch(runKey, leaderboardKey)
+    const existingClaim = await redis.get(runKey)
+    if (existingClaim !== undefined) {
+      await transaction.discard()
+      return { status: 'duplicate' }
+    }
+
+    const rawLeaderboard = await redis.get(leaderboardKey)
+    const current = rawLeaderboard ? (JSON.parse(rawLeaderboard) as LeaderboardEntry[]) : []
+    const updated = [...current, entry].sort((a, b) => b.score - a.score).slice(0, LEADERBOARD_LIMIT)
+
+    await transaction.multi()
+    await transaction.set(
+      runKey,
+      JSON.stringify({ userId: entry.userId, submittedAt: new Date().toISOString() }),
+    )
+    await transaction.set(leaderboardKey, JSON.stringify(updated))
+
+    try {
+      const replies = await transaction.exec()
+      if (replies === null || replies.length === 0) {
+        if (attempt === maxAttempts - 1) throw new Error('Run submission transaction exhausted retries')
+        continue
+      }
+      return { status: 'submitted', leaderboard: updated }
+    } catch (error) {
+      if (attempt === maxAttempts - 1) throw error
+    }
+  }
+
+  throw new Error('Run submission transaction exhausted retries')
 }
 
 export interface VoteTransaction {

@@ -1,6 +1,5 @@
 import { THEME_KEYS, utcDayOf, type ThemeKey } from './voteCommands'
 import {
-  archiveDailyRunConfig,
   DEFAULT_THEME,
   getCurrentDailyRunConfig,
   getVoteTallies,

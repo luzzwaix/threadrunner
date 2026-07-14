@@ -14,5 +14,11 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src/server"]
+  "include": [
+    "src/server",
+    "src/domain/dailyRun.ts",
+    "src/domain/mutations.ts",
+    "src/domain/profile.ts",
+    "src/platform/types.ts"
+  ]
 }

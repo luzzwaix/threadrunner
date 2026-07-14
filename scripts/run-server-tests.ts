@@ -17,8 +17,16 @@ import {
   recordVote,
   setCurrentDailyRunConfig,
   voteKeys,
+  requireAuthenticatedUserId,
+  AuthenticationError,
+  loadOwnedProfile,
+  saveOwnedProfile,
+  submitRunAtomically,
+  getLeaderboard,
   type StoredDailyRunConfig,
 } from '../src/server/core/voteStore'
+import { validateRunSubmission } from '../src/server/core/runValidation'
+import { createDefaultProfile } from '../src/domain/profile'
 import { createMemoryRedis } from '../src/server/testing/memoryRedis'
 
 async function testRedisRoundtrip(): Promise<string> {
@@ -336,6 +344,199 @@ async function testDailyScheduler(): Promise<string> {
   return 'max tally, 7-day rotation, date idempotency, 0-vote fallback, archive and reset verified'
 }
 
+function testRequireAuthenticatedUserId(): string {
+  assert.throws(() => requireAuthenticatedUserId(undefined), AuthenticationError)
+  assert.throws(() => requireAuthenticatedUserId(null), AuthenticationError)
+  assert.throws(() => requireAuthenticatedUserId(''), AuthenticationError)
+  assert.equal(requireAuthenticatedUserId('t2_abc'), 't2_abc')
+  return 'missing/empty authenticated user id rejected; valid id passed through unchanged'
+}
+
+async function testProfileOwnership(): Promise<string> {
+  const redis = createMemoryRedis()
+
+  // No stored profile yet -> default profile, not an error.
+  const defaultForA = await loadOwnedProfile(redis, 't2_userA')
+  assert.equal(defaultForA.totalRuns, 0)
+  assert.equal(defaultForA.bestScore, 0)
+
+  // User A saves their own profile.
+  const savedA = await saveOwnedProfile(redis, 't2_userA', {
+    ...createDefaultProfile(),
+    bestScore: 42,
+    totalRuns: 3,
+  })
+  assert.equal(savedA.bestScore, 42)
+
+  // A route only ever passes the AUTHENTICATED id into these helpers (never
+  // a query/body userId), so simulating "user B's own authenticated
+  // request" here means calling with a different userId string. B must see
+  // their own empty default profile, never A's data — this is what makes
+  // "?userId=B" impossible to use as a cross-user read/write in the route.
+  const defaultForB = await loadOwnedProfile(redis, 't2_userB')
+  assert.equal(defaultForB.bestScore, 0, 'user B must not see user A profile data')
+
+  const reloadedA = await loadOwnedProfile(redis, 't2_userA')
+  assert.equal(reloadedA.bestScore, 42, 'user A profile persists under their own key')
+
+  // Malformed/partial input is migrated into a valid shape, not stored raw.
+  const migrated = await saveOwnedProfile(redis, 't2_userC', { bestScore: -5, totalRuns: 'nope' })
+  assert.equal(migrated.bestScore, 0, 'negative bestScore in raw input is normalized by migrateProfile')
+  assert.equal(migrated.totalRuns, 0, 'non-numeric totalRuns in raw input is normalized by migrateProfile')
+
+  return 'profiles isolated per authenticated userId; default profile when unset; malformed input normalized'
+}
+
+function testRunValidation(): string {
+  const validBody = {
+    runId: 'run-1',
+    score: 1000,
+    echo: 50,
+    date: '2026-07-14',
+    displayName: 'Runner',
+  }
+
+  const ok = validateRunSubmission(validBody, 't2_userA')
+  assert.equal(ok.ok, true)
+  if (ok.ok) {
+    assert.equal(ok.value.userId, 't2_userA')
+    assert.equal(ok.value.id, 'run-1')
+  }
+
+  // Identity spoofing: whatever userId the client sends in the body is
+  // ignored entirely; the authenticated id always wins.
+  const spoofed = validateRunSubmission({ ...validBody, userId: 't2_attacker' }, 't2_userA')
+  assert.equal(spoofed.ok, true)
+  if (spoofed.ok) assert.equal(spoofed.value.userId, 't2_userA')
+
+  assert.equal(validateRunSubmission({ ...validBody, score: -5 }, 't2_userA').ok, false, 'negative score')
+  assert.equal(validateRunSubmission({ ...validBody, score: 50_000_000 }, 't2_userA').ok, false, 'huge score')
+  assert.equal(validateRunSubmission({ ...validBody, score: Number.NaN }, 't2_userA').ok, false, 'NaN score')
+  assert.equal(
+    validateRunSubmission({ ...validBody, echo: Number.POSITIVE_INFINITY }, 't2_userA').ok,
+    false,
+    'Infinity echo',
+  )
+  assert.equal(validateRunSubmission({ ...validBody, runId: '' }, 't2_userA').ok, false, 'empty runId')
+  assert.equal(validateRunSubmission({ ...validBody, date: '2026-13-40' }, 't2_userA').ok, false, 'invalid date')
+  assert.equal(validateRunSubmission({ ...validBody, score: 1.5 }, 't2_userA').ok, false, 'non-integer score')
+
+  return (
+    'valid payload accepted with authenticated userId enforced regardless of ' +
+    'spoofed body userId; negative/huge/NaN/Infinity/non-integer score, empty runId, ' +
+    'invalid date all rejected'
+  )
+}
+
+async function testRunIdempotency(): Promise<string> {
+  const redis = createMemoryRedis()
+  const entry = {
+    id: 'run-concurrent-1',
+    userId: 't2_userA',
+    displayName: 'Runner',
+    score: 500,
+    echo: 10,
+    date: '2026-07-14',
+    createdAt: new Date().toISOString(),
+  }
+
+  const [first, second] = await Promise.all([
+    submitRunAtomically(redis, entry),
+    submitRunAtomically(redis, entry),
+  ])
+  const statuses = [first.status, second.status].sort()
+  assert.deepEqual(statuses, ['duplicate', 'submitted'])
+
+  const leaderboard = await getLeaderboard(redis, 100)
+  const matches = leaderboard.filter((row) => row.id === entry.id)
+  assert.equal(matches.length, 1, 'exactly one leaderboard record for a duplicated runId')
+
+  // A later, distinct runId is unaffected and can still be submitted.
+  const distinct = await submitRunAtomically(redis, { ...entry, id: 'run-distinct-2', score: 10 })
+  assert.equal(distinct.status, 'submitted')
+
+  return (
+    'two concurrent submissions with the same runId: exactly one submitted, ' +
+    'one duplicate, exactly one leaderboard record; distinct runIds unaffected'
+  )
+}
+
+async function testApiThreadRunnerPlatformErrorHandling(): Promise<string> {
+  const { ApiThreadRunnerPlatform } = await import('../src/platform/apiPlatform')
+  const platform = new ApiThreadRunnerPlatform('/api')
+  const originalFetch = globalThis.fetch
+
+  try {
+    globalThis.fetch = (async () => new Response('boom', { status: 500 })) as typeof fetch
+    await assert.rejects(() => platform.loadProfile(), /HTTP 500/, 'GET failure must reject, not resolve fake JSON')
+
+    let postWasAttempted = false
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      postWasAttempted = init?.method === 'POST'
+      return new Response('nope', { status: 500 })
+    }) as typeof fetch
+    await assert.rejects(
+      () => platform.saveProfile(createDefaultProfile()),
+      /HTTP 500/,
+      'POST failure must reject, not silently succeed',
+    )
+    assert.equal(postWasAttempted, true, 'the POST request must actually be attempted')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
+  return 'ApiThreadRunnerPlatform rejects on non-2xx GET and POST responses instead of resolving fake success'
+}
+
+import { context as devvitContext, runWithContext } from '@devvit/web/server'
+
+async function testAuthenticatedUserIdAgainstRealDevvitContextProxy(): Promise<string> {
+  // context is an AsyncLocalStorage-backed Proxy (see @devvit/server/context.js):
+  // reading ANY property outside of runWithContext() throws, and within it,
+  // a missing userId reads as `undefined` (not a throw). Both branches must
+  // reach the correct outcome through requireAuthenticatedUserId().
+  const loggedInContext = {
+    subredditId: 't5_test',
+    subredditName: 'threadrunner-test',
+    userId: 't2_userA',
+    appName: 'threadrunner',
+    appSlug: 'threadrunner',
+    appVersion: '0.0.0-test',
+    loid: undefined,
+    postId: undefined,
+    commentId: undefined,
+    postData: undefined,
+    snoovatar: undefined,
+    username: 'tester',
+    metadata: {},
+  } as Parameters<typeof runWithContext>[0]
+
+  const loggedOutContext = { ...loggedInContext, userId: undefined }
+
+  const resolvedForLoggedIn = await runWithContext(loggedInContext, async () =>
+    requireAuthenticatedUserId(devvitContext.userId),
+  )
+  assert.equal(resolvedForLoggedIn, 't2_userA')
+
+  await assert.rejects(
+    () => runWithContext(loggedOutContext, async () => requireAuthenticatedUserId(devvitContext.userId)),
+    AuthenticationError,
+    'logged-out Devvit context (userId undefined) must resolve to AuthenticationError, not a crash',
+  )
+
+  // Outside any runWithContext() call, the Proxy itself throws — this is why
+  // route-level Hono tests were not written for this pass: exercising the
+  // real Hono app would require this same AsyncLocalStorage wrapping around
+  // every request, which server/index.ts does not yet expose a seam for.
+  assert.throws(
+    () => devvitContext.userId,
+    /No context found/,
+    'reading context outside runWithContext throws, confirming why routes need real Devvit request scope',
+  )
+
+  return 'requireAuthenticatedUserId resolves correctly through the real AsyncLocalStorage-backed context Proxy for both logged-in and logged-out requests'
+}
+
 async function main() {
   const results: Array<[string, string]> = []
   results.push(['redis roundtrip', await testRedisRoundtrip()])
@@ -344,6 +545,12 @@ async function main() {
   results.push(['vote store', await testVoteStore()])
   results.push(['daily config + trigger', await testDailyConfigAndTrigger()])
   results.push(['daily scheduler', await testDailyScheduler()])
+  results.push(['require authenticated user id', testRequireAuthenticatedUserId()])
+  results.push(['profile ownership', await testProfileOwnership()])
+  results.push(['run submission validation', testRunValidation()])
+  results.push(['run submission idempotency', await testRunIdempotency()])
+  results.push(['auth against real Devvit context proxy', await testAuthenticatedUserIdAgainstRealDevvitContextProxy()])
+  results.push(['ApiThreadRunnerPlatform error handling', await testApiThreadRunnerPlatformErrorHandling()])
 
   for (const [name, detail] of results) {
     console.log(`PASS server:${name} — ${detail}`)

@@ -1,20 +1,33 @@
 import { serve } from '@hono/node-server'
-import { createServer, getServerPort, redis } from '@devvit/web/server'
+import { createServer, getServerPort, redis, context } from '@devvit/web/server'
 import { Hono } from 'hono'
 import { runRedisRoundtrip } from './core/redisHealth'
 import { processCommentCreate } from './core/commentTrigger'
 import type { CommentCreateEvent } from './core/voteEligibility'
 import { runDailyRollover, initializeOrReplaceVotingPost } from './core/dailyScheduler'
-import { getCurrentDailyRunConfig, getVoteTallies, getProfile, saveProfile, getLeaderboard, addToLeaderboard, markRunSubmitted, voteKeys } from './core/voteStore'
+import {
+  getCurrentDailyRunConfig,
+  getVoteTallies,
+  getLeaderboard,
+  loadOwnedProfile,
+  saveOwnedProfile,
+  submitRunAtomically,
+  requireAuthenticatedUserId,
+  AuthenticationError,
+  voteKeys,
+  type VoteRedisLike,
+} from './core/voteStore'
+import { validateRunSubmission } from './core/runValidation'
 import { getTodayRunConfig as getLocalTodayRunConfig, getDailySeed, normalizeDailyDate } from '../domain/dailyRun'
-import { defaultProfile } from '../domain/profile'
 import type { DailyRunConfig, CommandVoteCounts } from '../domain/dailyRun'
-import type { ThreadRunnerProfileV1 } from '../domain/profile'
-import type { LeaderboardEntry } from '../platform/types'
 
 const app = new Hono()
 
-function convertBackendConfigToFrontend(stored: any, date?: string): DailyRunConfig {
+interface StoredConfigLike {
+  date?: string
+}
+
+function convertBackendConfigToFrontend(stored: StoredConfigLike, date?: string): DailyRunConfig {
   const day = date || stored.date || normalizeDailyDate()
   const modifiers = { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' } as const
   return {
@@ -25,11 +38,11 @@ function convertBackendConfigToFrontend(stored: any, date?: string): DailyRunCon
 }
 
 async function convertVoteTallyToCommandCounts(
-  redis: Pick<typeof import('./core/voteStore'), 'hGetAll'>,
+  redisLike: Pick<VoteRedisLike, 'hGetAll'>,
   date: string
 ): Promise<CommandVoteCounts> {
-  const tally = await getVoteTallies(redis, date)
-  const voters = await redis.hGetAll(voteKeys.voters(date))
+  const tally = await getVoteTallies(redisLike, date)
+  const voters = await redisLike.hGetAll(voteKeys.voters(date))
   return {
     curse: { cats: tally.curse_cats || 0 },
     trap: { drama: tally.trap_drama || 0 },
@@ -37,6 +50,16 @@ async function convertVoteTallyToCommandCounts(
     mutate: { alien: tally.mutate_alien || 0 },
     total: Object.values(tally).reduce((a, b) => (a as number) + (b as number), 0),
     uniqueVoters: Object.keys(voters).length,
+  }
+}
+
+/** Returns the current request's authenticated Devvit user id, or a 401 Response to return as-is. */
+function resolveAuthenticatedUserId(): { userId: string } | { errorResponse: { error: string } } {
+  try {
+    return { userId: requireAuthenticatedUserId(context.userId) }
+  } catch (error) {
+    if (error instanceof AuthenticationError) return { errorResponse: { error: error.message } }
+    throw error
   }
 }
 
@@ -59,7 +82,7 @@ app.get('/api/community-results', async (c) => {
   const dateParam = c.req.query('date')
   const date = dateParam ? normalizeDailyDate(dateParam) : normalizeDailyDate()
   const storedConfig = await getCurrentDailyRunConfig(redis)
-  const votes = storedConfig 
+  const votes = storedConfig
     ? await convertVoteTallyToCommandCounts(redis, storedConfig.date)
     : {
         curse: { cats: 0 },
@@ -78,32 +101,55 @@ app.get('/api/community-results', async (c) => {
   })
 })
 
+// Identity always comes from Devvit's authenticated request context.
+// ?userId= is never read — a query override can never select someone
+// else's profile because the route does not look at it at all.
 app.get('/api/profile', async (c) => {
-  // TODO: get user from Devvit context! For now use mock user id
-  const userId = c.req.query('userId') || 'mock-user-123'
-  let profile = await getProfile(redis, userId)
-  if (!profile) {
-    profile = defaultProfile
-  }
+  const auth = resolveAuthenticatedUserId()
+  if ('errorResponse' in auth) return c.json(auth.errorResponse, 401)
+  const profile = await loadOwnedProfile(redis, auth.userId)
   return c.json(profile)
 })
 
 app.post('/api/profile', async (c) => {
-  const userId = c.req.query('userId') || 'mock-user-123'
-  const profile = await c.req.json<ThreadRunnerProfileV1>()
-  await saveProfile(redis, userId, profile)
-  return c.json(profile)
+  const auth = resolveAuthenticatedUserId()
+  if ('errorResponse' in auth) return c.json(auth.errorResponse, 401)
+
+  let body: unknown
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400)
+  }
+
+  const saved = await saveOwnedProfile(redis, auth.userId, body)
+  return c.json(saved)
 })
 
 app.post('/api/run', async (c) => {
-  const entry = await c.req.json<LeaderboardEntry & { runId: string }>()
-  const submitted = await markRunSubmitted(redis, entry.runId)
-  if (!submitted) {
+  const auth = resolveAuthenticatedUserId()
+  if ('errorResponse' in auth) return c.json(auth.errorResponse, 401)
+
+  let body: unknown
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400)
+  }
+
+  // Validation happens BEFORE any Redis write, and userId is always forced
+  // to the authenticated identity — a spoofed body.userId is ignored, never
+  // trusted. The runId is only claimed after the payload passes validation.
+  const validation = validateRunSubmission(body, auth.userId)
+  if (!validation.ok) {
+    return c.json({ error: 'Invalid run submission', details: validation.errors }, 400)
+  }
+
+  const result = await submitRunAtomically(redis, validation.value)
+  if (result.status === 'duplicate') {
     return c.json({ error: 'Run already submitted' }, 409)
   }
-  await addToLeaderboard(redis, entry)
-  // TODO: update user's profile with new run!
-  return c.json({ status: 'ok' })
+  return c.json({ status: 'ok', leaderboard: result.leaderboard })
 })
 
 app.get('/api/leaderboard', async (c) => {
@@ -127,11 +173,11 @@ app.post('/internal/menu/redis-check', async (c) => {
 app.post('/internal/menu/initialize-voting-post', async (c) => {
   try {
     const body = await c.req.json()
-    const postId = body.postId
+    const postId = typeof body === 'object' && body !== null ? (body as { postId?: string }).postId : undefined
     if (!postId) throw new Error('No postId provided')
     const config = await initializeOrReplaceVotingPost(redis, postId, new Date())
-    return c.json({ 
-      showToast: { text: `ThreadRunner voting post initialized: ${config.postId}`, appearance: 'success' } 
+    return c.json({
+      showToast: { text: `ThreadRunner voting post initialized: ${config.postId}`, appearance: 'success' }
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
