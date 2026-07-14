@@ -52,6 +52,7 @@ export const RUN_CYCLE_DURATION = 0.72
 // confirms the root has arrived (see advanceAnimationPlayback).
 export const LANE_CHANGE_DURATION = 0.68
 export const CROSSFADE_DURATION = 0.1
+const IDLE_CYCLE_DURATION = 6
 
 const DEATH_TIMER_MAX = 0.82
 
@@ -119,13 +120,40 @@ const IDLE_POSE = pose({
   footR: r(-0.04, 0, 0),
 })
 
+const IDLE_LEFT_LOAD = pose({
+  pelvis: ry(0.02, 0, 0.014, 0.696),
+  spine: r(-0.03, 0, -0.006),
+  chest: r(-0.04, 0, -0.008),
+  upperArmL: r(-0.08, 0, 0.08),
+  lowerArmL: r(-0.22, 0, 0),
+  pawL: r(0.06, 0, 0),
+  upperArmR: r(-0.08, 0, -0.08),
+  lowerArmR: r(-0.22, 0, 0),
+  pawR: r(0.06, 0, 0),
+  thighL: r(0.06, 0, 0.032),
+  shinL: r(0.105, 0, 0),
+  footL: r(-0.04, 0, 0),
+  thighR: r(0.03, 0, -0.028),
+  shinR: r(0.075, 0, 0),
+  footR: r(-0.04, 0, 0),
+})
+
+const IDLE_RIGHT_LOAD = mirrorPose(IDLE_LEFT_LOAD)
+const IDLE_KEYS: readonly Keyframe[] = [
+  { t: 0, pose: IDLE_POSE },
+  { t: 0.24, pose: IDLE_LEFT_LOAD },
+  { t: 0.5, pose: IDLE_POSE },
+  { t: 0.74, pose: IDLE_RIGHT_LOAD },
+  { t: 1, pose: IDLE_POSE },
+]
+
 // ─── Run cycle (0 left contact → 0.5 right contact → 1 left contact) ────────
 
 /** Left plant: weight over left, right recovering forward from rear. */
 const RUN_LEFT_CONTACT = pose({
-  pelvis: ry(0.035, 0.035, -0.032, 0.672),
+  pelvis: ry(0.035, 0.035, -0.032, 0.666),
   spine: r(-0.045, -0.032, 0.014),
-  chest: r(-0.055, 0.045, -0.014),
+  chest: r(-0.055, 0.052, -0.014),
   upperArmL: r(0.42, 0.02, 0.07),
   lowerArmL: r(-0.38, 0, 0),
   pawL: r(0.1, 0, 0),
@@ -142,9 +170,9 @@ const RUN_LEFT_CONTACT = pose({
 
 /** Passing: left swinging back, right swinging forward; pelvis rises slightly. */
 const RUN_PASS_A = pose({
-  pelvis: ry(0.008, 0.008, 0.014, 0.694),
+  pelvis: ry(0.008, 0.008, 0.014, 0.698),
   spine: r(-0.04, -0.014, 0),
-  chest: r(-0.05, 0.022, 0),
+  chest: r(-0.05, 0.026, 0),
   upperArmL: r(-0.18, 0, 0.06),
   lowerArmL: r(-0.3, 0, 0),
   pawL: r(0.08, 0, 0),
@@ -497,27 +525,27 @@ const JUMP_FALL_KEYS: readonly Keyframe[] = [
 ]
 
 /** Landing compression → short recovery toward run. */
+const JUMP_LAND_COMPRESSION = pose({
+  pelvis: ry(0.22, 0, 0, 0.54),
+  spine: r(0.14, 0, 0),
+  chest: r(0.12, 0, 0),
+  upperArmL: r(0.22, 0.04, 0.14),
+  lowerArmL: r(-0.5, 0, 0),
+  pawL: r(0.16, 0, 0.02),
+  upperArmR: r(0.22, -0.04, -0.14),
+  lowerArmR: r(-0.5, 0, 0),
+  pawR: r(0.16, 0, -0.02),
+  thighL: r(0.5, 0, -0.05),
+  shinL: r(0.98, 0, -0.015),
+  footL: r(-0.12, 0, -0.018),
+  thighR: r(0.5, 0, 0.05),
+  shinR: r(0.98, 0, 0.015),
+  footR: r(-0.12, 0, 0.018),
+})
+
 const JUMP_LAND_KEYS: readonly Keyframe[] = [
-  {
-    t: 0,
-    pose: pose({
-      pelvis: ry(0.22, 0, 0, 0.55),
-      spine: r(0.14, 0, 0),
-      chest: r(0.12, 0, 0),
-      upperArmL: r(0.22, 0.04, 0.14),
-      lowerArmL: r(-0.5, 0, 0),
-      pawL: r(0.16, 0, 0.02),
-      upperArmR: r(0.22, -0.04, -0.14),
-      lowerArmR: r(-0.5, 0, 0),
-      pawR: r(0.16, 0, -0.02),
-      thighL: r(0.5, 0, -0.05),
-      shinL: r(0.98, 0, -0.015),
-      footL: r(-0.12, 0, -0.018),
-      thighR: r(0.5, 0, 0.05),
-      shinR: r(0.98, 0, 0.015),
-      footR: r(-0.12, 0, 0.018),
-    }),
-  },
+  { t: 0, pose: JUMP_LAND_COMPRESSION },
+  { t: 0.18, pose: JUMP_LAND_COMPRESSION },
   {
     t: 0.55,
     pose: pose({
@@ -842,7 +870,7 @@ export function sampleAnimationPose(id: AnimationStateId, normalized: number, co
   const u = THREE.MathUtils.clamp(normalized, 0, 1)
   switch (id) {
     case 'idle':
-      return IDLE_POSE
+      return sampleKeyframes(IDLE_KEYS, u)
     case 'run':
       return sampleKeyframes(RUN_KEYS, u)
     case 'laneLeft':
@@ -1018,9 +1046,11 @@ export function resolveAnimationState(
     runWeight = 1
   } else {
     id = 'idle'
-    duration = 1
-    normalized = 0
-    time = 0
+    duration = IDLE_CYCLE_DURATION
+    normalized = presentation === 'idle'
+      ? (playback.activeTime % IDLE_CYCLE_DURATION) / IDLE_CYCLE_DURATION
+      : 0
+    time = normalized * duration
   }
 
   const runBob = runWeight > 0
@@ -1152,7 +1182,9 @@ export function advanceAnimationPlayback(
       || snapshot.id === 'run' || snapshot.id === 'idle')) {
     if (playback.activeId !== snapshot.id && playback.blend >= 0.99) {
       // Soft crossfade into jump/hit/death from locomotion.
-      if (snapshot.id !== 'run' || playback.activeId === 'idle') {
+      if (snapshot.id === 'run' && playback.activeId === 'jumpLand') {
+        beginCrossfade(playback, 'run', 0.06)
+      } else if (snapshot.id !== 'run' || playback.activeId === 'idle') {
         beginCrossfade(playback, snapshot.id, snapshot.id.startsWith('jump') ? 0.045 : CROSSFADE_DURATION)
         playback.activeTime = snapshot.time
       } else {

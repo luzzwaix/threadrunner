@@ -121,6 +121,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
     const baseScale = presentation === 'memory' ? 0.82 : presentation === 'reveal' ? 0.77 : 0.62
     const pickup = THREE.MathUtils.clamp(runtimeModel.pop / 0.4, 0, 1)
     const mutationPulse = THREE.MathUtils.clamp(runtimeModel.mutationPulse, 0, 1)
+    const idleCorePulse = presentation === 'idle' ? Math.sin(state.clock.elapsedTime * 1.47 + 0.6) * 0.022 : 0
     const restartRecovery = showcase ? 0 : runtimeModel.restartPulse
     const airborneStretch = runtimeModel.jumpY > 0 ? Math.min(0.13, Math.abs(runtimeModel.jumpV) * 0.011) : 0
     const squash = metrics.landing * 0.16 + metrics.anticipation * 0.09
@@ -151,7 +152,7 @@ export function ThreadCat({ model, presentation = 'run', selectedMutationId, pla
       baseScale / Math.sqrt(1 + airborneStretch),
     )
     bodyMaterial.emissiveIntensity = noGlow ? 0 : 0.08 + mutationPulse * 0.2 + runtimeModel.distortion * 0.035
-    coreLight.intensity = noGlow ? 0 : 0.28 + pickup * 0.75 + mutationPulse * 1.1 + runtimeModel.shieldPulse * 0.42
+    coreLight.intensity = noGlow ? 0 : 0.28 + idleCorePulse + pickup * 0.75 + mutationPulse * 1.1 + runtimeModel.shieldPulse * 0.42
     mutationFocusLight.intensity = noGlow || presentation !== 'memory' || !selectedMutationId
       ? 0
       : 0.58 + Math.sin(state.clock.elapsedTime * 4.1) * 0.1

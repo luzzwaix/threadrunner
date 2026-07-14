@@ -128,16 +128,17 @@ export function applyThreadCatPose(
 
   // ── Procedural secondary overlays (never write primary bones) ─────────────
   const breath = Math.sin(elapsed * 1.47) * 0.72 + Math.sin(elapsed * 0.83 + 0.9) * 0.28
-  const search = showcase
-    ? Math.sin(elapsed * 0.37 + Math.sin(elapsed * 0.13)) * 0.075 + Math.sin(elapsed * 0.19 + 1.8) * 0.035
+  const presentationIdle = presentation === 'idle'
+  const search = presentationIdle
+    ? Math.sin(elapsed * 0.37 + Math.sin(elapsed * 0.13)) * 0.05 + Math.sin(elapsed * 0.19 + 1.8) * 0.02
     : 0
   const awarenessWeight = showcase ? 0 : THREE.MathUtils.clamp(awareness?.proximity ?? 0, 0, 1)
   const awarenessSide = THREE.MathUtils.clamp(awareness?.relativeX ?? 0, -1, 1)
   const warningReaction = awareness?.kind === 'cat' || awareness?.kind === 'laser' ? awarenessWeight : 0
   const headAwareness = awarenessSide * awarenessWeight * 0.11
-  const earFlickLeft = Math.pow(Math.max(0, Math.sin(elapsed * 0.61 + 1.7)), 34) * 0.11
-  const earFlickRight = Math.pow(Math.max(0, Math.sin(elapsed * 0.47 + 4.2)), 38) * 0.09
-  const idleTail = Math.sin(elapsed * 1.13) * 0.11 + Math.sin(elapsed * 0.43 + 0.8) * 0.07
+  const earFlickLeft = presentationIdle ? Math.pow(Math.max(0, Math.sin(elapsed * 0.61 + 1.7)), 34) * 0.075 : 0
+  const earFlickRight = presentationIdle ? Math.pow(Math.max(0, Math.sin(elapsed * 0.47 + 4.2)), 38) * 0.065 : 0
+  const idleTail = Math.sin(elapsed * 1.13) * 0.06 + Math.sin(elapsed * 0.43 + 0.8) * 0.035
   const nearMiss = showcase ? 0 : THREE.MathUtils.clamp(model.nearMissPulse, 0, 1)
   const pickup = showcase ? 0 : THREE.MathUtils.clamp(model.pop / 0.4, 0, 1)
   const mutationPulse = THREE.MathUtils.clamp(model.mutationPulse, 0, 1)
@@ -148,7 +149,7 @@ export function applyThreadCatPose(
   const lateralDrive = showcase ? 0 : THREE.MathUtils.clamp(model.laneV / 9, -1, 1)
   const tailLag = -model.lean * 0.3 - snapshot.switchIntent * 0.18 - lateralDrive * 0.07
   const tailWave = snapshot.runWeight > 0
-    ? Math.sin(elapsed * 2.02 + snapshot.phase * 0.11) * 0.11
+    ? Math.cos(snapshot.phase - 0.15) * 0.07
     : idleTail
   const preSwitchTail = -model.switchDirection * model.switchPulse * 0.16
   // Reconstruction settle order: torso is authored primary; head mid; ears/tail/ribbon last.
