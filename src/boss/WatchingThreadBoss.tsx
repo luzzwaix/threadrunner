@@ -443,8 +443,8 @@ function LaneTelegraphs({
     resources.material.warningEdge.color.set(color)
     resources.material.warning.opacity = (active ? 0.15 : 0.085) * pulse
     resources.material.warningEdge.opacity = (active ? 0.82 : 0.52) * pulse
-    resources.material.safe.opacity = active ? 0.1 : 0.075
-    resources.material.safeEdge.opacity = active ? 0.86 : 0.72
+    resources.material.safe.opacity = active ? 0.18 : 0.13
+    resources.material.safeEdge.opacity = active ? 1 : 0.9
   })
 
   if (threats.length === 0 && safeLanes.length === 0) return null
@@ -460,16 +460,16 @@ function LaneTelegraphs({
               geometry={resources.geometry.cube}
               material={safe ? resources.material.safe : resources.material.warning}
               position={[LANE_CENTERS[lane], 0.024, playerZ - 5]}
-              scale={[safe ? 1.5 : 1.42, 0.018, 7.2]}
+              scale={[safe ? 1.64 : 1.42, 0.018, safe ? 7.7 : 7.2]}
             />
-            {safe && [-1.8, 1.8].map((z) => (
+            {safe && [-2.45, 0, 2.45].map((z) => (
               <mesh
                 key={z}
                 geometry={resources.geometry.chevron}
                 material={resources.material.safeEdge}
                 position={[LANE_CENTERS[lane], 0.055, playerZ - 5 + z]}
                 rotation={[-Math.PI / 2, 0, Math.PI]}
-                scale={[0.16, 0.34, 0.16]}
+                scale={[0.21, 0.44, 0.21]}
               />
             ))}
             {threat && kind === 'gaze_sweep' && (
@@ -490,14 +490,14 @@ function LaneTelegraphs({
             geometry={resources.geometry.cube}
             material={resources.material.safe}
             position={[LANE_CENTERS[nextSafeLane], 0.03, playerZ - 5]}
-            scale={[1.42, 0.02, 2.2]}
+            scale={[1.58, 0.02, 2.5]}
           />
           <mesh
             geometry={resources.geometry.chevron}
             material={resources.material.safeEdge}
             position={[LANE_CENTERS[nextSafeLane], 0.065, playerZ - 5]}
             rotation={[-Math.PI / 2, 0, Math.PI]}
-            scale={[0.2, 0.42, 0.2]}
+            scale={[0.24, 0.5, 0.24]}
           />
         </group>
       )}

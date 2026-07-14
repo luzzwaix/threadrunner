@@ -22,6 +22,7 @@ const COLLAPSE_CRACK = new THREE.Color('#ff516f')
 export interface PhaseEnvironmentProps {
   readonly snapshot: RunPhaseSnapshot
   readonly distance: number
+  readonly bossActive?: boolean
 }
 
 function clamp01(value: number) {
@@ -83,7 +84,7 @@ function setPhaseColor(
  * Lightweight phase dressing for the existing runner tunnel. All motion is
  * driven by run distance so a daily seed remains visually reproducible.
  */
-export function PhaseEnvironment({ snapshot, distance }: PhaseEnvironmentProps) {
+export function PhaseEnvironment({ snapshot, distance, bossActive = false }: PhaseEnvironmentProps) {
   const ribs = useRef<THREE.InstancedMesh>(null)
   const threadForms = useRef<THREE.InstancedMesh>(null)
   const fractures = useRef<THREE.InstancedMesh>(null)
@@ -177,6 +178,7 @@ export function PhaseEnvironment({ snapshot, distance }: PhaseEnvironmentProps) 
     ribMesh.instanceMatrix.needsUpdate = true
 
     for (let index = 0; index < THREAD_COUNT; index += 1) {
+      const bossVisibility = !bossActive || index % 4 === 0 ? 1 : 0.001
       const calmActive = index < 8 ? 1 : 0.001
       const calmSide = index % 2 === 0 ? -1 : 1
       const calmBay = Math.floor(index / 2)
@@ -212,15 +214,16 @@ export function PhaseEnvironment({ snapshot, distance }: PhaseEnvironmentProps) 
         0,
         mix(calmSide * -0.18, pressureBridge ? 0 : pressureSide * -0.22, collapseSide * -0.18, calmWeight, pressureWeight, collapseWeight),
         mix(calmSide * 0.025, pressureBridge ? (index % 2 ? 0.035 : -0.035) : pressureSide * 0.025, collapseSide * (0.22 + (index % 3) * 0.08), calmWeight, pressureWeight, collapseWeight),
-        mix(calmActive * (1.46 + (calmBay % 2) * 0.34), pressureBridge ? 7.7 : 1.58 + pressureLevel * 0.12, collapseActive * (collapseBridge ? 2.12 : 1.02 + (index % 3) * 0.28), calmWeight, pressureWeight, collapseWeight),
-        mix(calmActive * 0.24, pressureBridge ? 0.14 : 0.31, collapseActive * 0.075, calmWeight, pressureWeight, collapseWeight),
-        mix(calmActive * 0.13, pressureBridge ? 0.22 : 0.18, collapseActive * 0.15, calmWeight, pressureWeight, collapseWeight),
+        bossVisibility * mix(calmActive * (1.46 + (calmBay % 2) * 0.34), pressureBridge ? 7.7 : 1.58 + pressureLevel * 0.12, collapseActive * (collapseBridge ? 2.12 : 1.02 + (index % 3) * 0.28), calmWeight, pressureWeight, collapseWeight),
+        bossVisibility * mix(calmActive * 0.24, pressureBridge ? 0.14 : 0.31, collapseActive * 0.075, calmWeight, pressureWeight, collapseWeight),
+        bossVisibility * mix(calmActive * 0.13, pressureBridge ? 0.22 : 0.18, collapseActive * 0.15, calmWeight, pressureWeight, collapseWeight),
       )
     }
     threadMesh.instanceMatrix.needsUpdate = true
 
     for (let index = 0; index < FRACTURE_COUNT; index += 1) {
-      const active = index % 5 === 4 ? 0.001 : collapseWeight
+      const bossVisibility = !bossActive || index % 4 === 0 ? 1 : 0.001
+      const active = (index % 5 === 4 ? 0.001 : collapseWeight) * bossVisibility
       const side = index % 2 === 0 ? -1 : 1
       const cluster = Math.floor(index / 4)
       const slot = index % 4
@@ -260,21 +263,21 @@ export function PhaseEnvironment({ snapshot, distance }: PhaseEnvironmentProps) 
     }
     if (threadMaterial.current) {
       setPhaseColor(threadMaterial.current.color, CALM_THREAD, PRESSURE_THREAD, COLLAPSE_THREAD, calmWeight, pressureWeight, collapseWeight)
-      threadMaterial.current.opacity = mix(0.26, 0.5, 0.3, calmWeight, pressureWeight, collapseWeight)
+      threadMaterial.current.opacity = mix(0.26, 0.5, 0.3, calmWeight, pressureWeight, collapseWeight) * (bossActive ? 0.42 : 1)
     }
     if (fractureMaterial.current) {
       fractureMaterial.current.color.copy(COLLAPSE_CRACK).lerp(COLLAPSE_THREAD, collapseWeight * 0.58)
-      fractureMaterial.current.opacity = collapseWeight * 0.48
+      fractureMaterial.current.opacity = collapseWeight * 0.48 * (bossActive ? 0.35 : 1)
     }
-    if (laneMaterial.current) laneMaterial.current.opacity = mix(0.08, 0.1, 0.16, calmWeight, pressureWeight, collapseWeight)
+    if (laneMaterial.current) laneMaterial.current.opacity = bossActive ? 0.025 : mix(0.08, 0.1, 0.16, calmWeight, pressureWeight, collapseWeight)
     if (phaseLight.current) {
       setPhaseColor(phaseLight.current.color, CALM_THREAD, PRESSURE_THREAD, COLLAPSE_THREAD, calmWeight, pressureWeight, collapseWeight)
-      phaseLight.current.intensity = mix(0.28, 1.25, 0.88, calmWeight, pressureWeight, collapseWeight)
+      phaseLight.current.intensity = mix(0.28, 1.25, 0.88, calmWeight, pressureWeight, collapseWeight) * (bossActive ? 0.58 : 1)
     }
 
     const rawBossPresence = clamp01(visual.bossPresence) * collapseWeight * (snapshot.bossReady ? 0 : 1)
     const bossPresence = rawBossPresence > 0.015 ? 0.24 + rawBossPresence * 0.76 : 0
-    bossRoot.visible = bossPresence > 0.015
+    bossRoot.visible = !bossActive && bossPresence > 0.015
     bossRoot.position.set(0, 4.45 + bossPresence * 0.28, -52 + bossPresence * 8)
     bossRoot.rotation.z = Math.sin(distance * 0.006) * 0.025 * bossPresence
     bossRoot.scale.setScalar(0.72 + bossPresence * 1.1)

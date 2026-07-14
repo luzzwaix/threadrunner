@@ -631,6 +631,8 @@ button { font: inherit; }
   box-shadow: 0 0 14px rgba(174, 104, 255, .8);
 }
 
+.modifier-panel.is-boss { display: none; }
+
 .modifier-title {
   margin-top: 5px;
   max-width: 230px;

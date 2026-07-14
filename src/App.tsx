@@ -1865,11 +1865,11 @@ function GameScene({
       <CameraRig model={model} presentation={presentation} />
       <Road model={model} />
       {presentation !== 'run' && <TunnelArchitecture />}
-      {presentation === 'run' && <PhaseEnvironment snapshot={phaseSnapshot} distance={model.distance} />}
+      {presentation === 'run' && <PhaseEnvironment snapshot={phaseSnapshot} distance={model.distance} bossActive={model.bossStarted} />}
       {presentation === 'run' && (
         <WatchingThreadBoss frame={bossFrame} playerZ={PLAYER_Z} visible={model.bossStarted} />
       )}
-      {presentation === 'run' && <SpeedLines model={model} />}
+      {presentation === 'run' && !model.bossStarted && <SpeedLines model={model} />}
       {presentation === 'run' && model.mode === 'running' && <EchoPickups model={model} />}
       {presentation === 'run' && model.mode === 'running' && (
         <DeathEcho trace={model.deathEchoTrace} currentDistance={() => model.distance} playerZ={PLAYER_Z} />
