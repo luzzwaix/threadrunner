@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "threadrunner",
+  "name": "threadrunner-game",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
@@ -19,6 +19,13 @@
   },
   "menu": {
     "items": [
+      {
+        "label": "ThreadRunner: Create Daily Run Post",
+        "description": "Creates the playable ThreadRunner app post and initializes daily voting",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/create-daily-run-post"
+      },
       {
         "label": "ThreadRunner: Redis health check",
         "description": "Verifies Redis read/write from the ThreadRunner server",
@@ -45,5 +52,8 @@
         "cron": "0 0 * * *"
       }
     }
+  },
+  "dev": {
+    "subreddit": "threadrunner_game_dev"
   }
 }

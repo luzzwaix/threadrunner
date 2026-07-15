@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import type { UiResponse } from '@devvit/web/shared'
 import {
   getTodayRunConfig,
   normalizeActiveTheme,
@@ -37,9 +38,23 @@ export interface RequestIdentity {
 
 export type ThreadRunnerServerRedis = VoteRedisLike & RedisLike
 
+export interface CreateCustomPostInput {
+  subredditName: string
+  title: string
+  entry: 'default'
+}
+
+export interface CreatedCustomPost {
+  id: string
+  url: string
+  permalink?: string
+}
+
 export interface ThreadRunnerAppDependencies {
   redis: ThreadRunnerServerRedis
   getIdentity: () => RequestIdentity
+  getSubredditName?: () => string | null | undefined
+  createCustomPost?: (input: CreateCustomPostInput) => Promise<CreatedCustomPost>
   now?: () => Date
   blockedAuthorNames?: readonly string[]
 }
@@ -149,6 +164,8 @@ export function createThreadRunnerApp(dependencies: ThreadRunnerAppDependencies)
   const {
     redis,
     getIdentity,
+    getSubredditName,
+    createCustomPost,
     now = () => new Date(),
     blockedAuthorNames = ['threadrunner-bot'],
   } = dependencies
@@ -264,6 +281,48 @@ export function createThreadRunnerApp(dependencies: ThreadRunnerAppDependencies)
 
   // Devvit-owned internal endpoints remain available to menu actions,
   // CommentCreate triggers and the daily scheduler.
+  app.post('/internal/menu/create-daily-run-post', async (c) => {
+    try {
+      if (!getSubredditName || !createCustomPost) {
+        throw new Error('Devvit custom-post service is unavailable')
+      }
+
+      const subredditName = getSubredditName()?.trim()
+      if (!subredditName) throw new Error('Current subreddit is unavailable')
+
+      const post = await createCustomPost({
+        subredditName,
+        title: 'ThreadRunner — Daily Run',
+        entry: 'default',
+      })
+      const postId = post.id.trim()
+      const postUrl = post.url.trim()
+      if (!postId || !postUrl) throw new Error('Devvit returned an invalid custom post')
+
+      await initializeOrReplaceVotingPost(redis, postId, now())
+
+      const response = {
+        showToast: {
+          text: 'ThreadRunner Daily Run post created and voting initialized.',
+          appearance: 'success',
+        },
+        navigateTo: post.permalink
+          ? { url: postUrl, permalink: post.permalink }
+          : { url: postUrl },
+      } satisfies UiResponse
+      return c.json(response)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const response = {
+        showToast: {
+          text: `ThreadRunner post creation failed: ${message}`,
+          appearance: 'neutral',
+        },
+      } satisfies UiResponse
+      return c.json(response)
+    }
+  })
+
   app.post('/internal/menu/redis-check', async (c) => {
     try {
       const result = await runRedisRoundtrip(redis, now)

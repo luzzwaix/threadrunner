@@ -704,6 +704,93 @@ async function testInternalRoutesRemainConnected(): Promise<string> {
   return 'menu health/init, CommentCreate trigger and scheduler remain wired through the extracted Hono app'
 }
 
+async function testCreateDailyRunPostMenuRoute(): Promise<string> {
+  const fixedNow = () => new Date('2026-07-15T09:30:00.000Z')
+  const redis = createMemoryRedis()
+  await setCurrentDailyRunConfig(
+    redis,
+    createOpenDailyRunConfig('2026-07-15', 't3_previous', 'trap_drama'),
+  )
+
+  let creationInput: {
+    subredditName: string
+    title: string
+    entry: 'default'
+  } | null = null
+  const app = createThreadRunnerApp({
+    redis,
+    getIdentity: () => ({}),
+    getSubredditName: () => ' threadrunner_game_dev ',
+    createCustomPost: async (input) => {
+      creationInput = input
+      return {
+        id: 't3_created',
+        url: 'https://www.reddit.com/r/threadrunner_game_dev/comments/created/threadrunner_daily_run/',
+        permalink: '/r/threadrunner_game_dev/comments/created/threadrunner_daily_run/',
+      }
+    },
+    now: fixedNow,
+  })
+
+  const created = await responseJson<{
+    showToast: { text: string; appearance: string }
+    navigateTo: { url: string; permalink?: string }
+  }>(await app.request('/internal/menu/create-daily-run-post', { method: 'POST' }))
+  assert.deepEqual(creationInput, {
+    subredditName: 'threadrunner_game_dev',
+    title: 'ThreadRunner — Daily Run',
+    entry: 'default',
+  })
+  assert.deepEqual(created, {
+    showToast: {
+      text: 'ThreadRunner Daily Run post created and voting initialized.',
+      appearance: 'success',
+    },
+    navigateTo: {
+      url: 'https://www.reddit.com/r/threadrunner_game_dev/comments/created/threadrunner_daily_run/',
+      permalink: '/r/threadrunner_game_dev/comments/created/threadrunner_daily_run/',
+    },
+  })
+  const activeConfig = await getCurrentDailyRunConfig(redis)
+  assert.equal(activeConfig?.postId, 't3_created')
+  assert.equal(activeConfig?.activeTheme, 'trap_drama', 'replacing the voting post must preserve today\'s theme')
+
+  const failingRedis = createMemoryRedis()
+  await setCurrentDailyRunConfig(
+    failingRedis,
+    createOpenDailyRunConfig('2026-07-15', 't3_still-active', 'mutate_alien'),
+  )
+  const configBeforeFailure = await failingRedis.get(voteKeys.currentConfig)
+  const failingApp = createThreadRunnerApp({
+    redis: failingRedis,
+    getIdentity: () => ({}),
+    getSubredditName: () => 'threadrunner_game_dev',
+    createCustomPost: async () => {
+      throw new Error('Reddit API unavailable')
+    },
+    now: fixedNow,
+  })
+
+  const failed = await responseJson<{
+    showToast: { text: string; appearance: string }
+    navigateTo?: unknown
+  }>(await failingApp.request('/internal/menu/create-daily-run-post', { method: 'POST' }))
+  assert.deepEqual(failed, {
+    showToast: {
+      text: 'ThreadRunner post creation failed: Reddit API unavailable',
+      appearance: 'neutral',
+    },
+  })
+  assert.equal(failed.navigateTo, undefined)
+  assert.equal(
+    await failingRedis.get(voteKeys.currentConfig),
+    configBeforeFailure,
+    'failed post creation must not replace the active voting configuration',
+  )
+
+  return 'moderator menu creates a default-entry custom post, activates its ID, navigates with a success toast, and preserves voting config on creation failure'
+}
+
 async function testApiThreadRunnerPlatformContract(): Promise<string> {
   const { ApiThreadRunnerPlatform } = await import('../src/platform/apiPlatform')
   const platform = new ApiThreadRunnerPlatform('/api')
@@ -871,6 +958,7 @@ async function main() {
   results.push(['run submission idempotency', await testRunIdempotency()])
   results.push(['Hono API routes', await testApiRoutes()])
   results.push(['internal Hono routes', await testInternalRoutesRemainConnected()])
+  results.push(['custom post menu route', await testCreateDailyRunPostMenuRoute()])
   results.push(['auth against real Devvit context proxy', await testAuthenticatedUserIdAgainstRealDevvitContextProxy()])
   results.push(['ApiThreadRunnerPlatform contract', await testApiThreadRunnerPlatformContract()])
   results.push(['ApiThreadRunnerPlatform error handling', await testApiThreadRunnerPlatformErrorHandling()])

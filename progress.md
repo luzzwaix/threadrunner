@@ -310,3 +310,12 @@ Current branch: `gpt56/final-frontend-stabilization`. Source commit: `0da74f18bc
 - Real Devvit upload, subreddit installation/playtest, Reddit authenticated context, and live Redis behavior were not executed from this local environment. Required next commands are `npm run build`, `npm run devvit:upload`, and `npm run devvit:playtest` after Devvit CLI authentication and target-community selection.
 
 Current branch: `integration/final-submission`. Frontend source: `725836c7ca4262ebd3f3c29211d207a3536bab60`. Backend source: `462a2b4c0e6209e56a3cb98c83c44036311b6e8d`.
+
+### Devvit playable-post creation - 2026-07-16
+- Preserved the local `npx devvit init --force` result, including app name `threadrunner-game`, development subreddit `threadrunner_game_dev`, package metadata normalization, and the existing `dist/client/index.html` plus `dist/server/index.cjs` entrypoints.
+- Added the moderator subreddit action `ThreadRunner: Create Daily Run Post`. Its injected server route resolves `context.subredditName` at request time and uses the installed Devvit Web 0.13.7 `reddit.submitCustomPost` API with title `ThreadRunner — Daily Run`, entry `default`, and app ownership.
+- A successful creation replaces the active voting post through the existing `initializeOrReplaceVotingPost` flow, preserves the active daily theme, and returns the SDK-validated `UiResponse` success toast plus post navigation. Creation failures return a neutral error toast, omit navigation, and leave the current voting configuration unchanged.
+- `git diff --check` and `npm run check` passed. All 14 domain groups and 16 server/API groups pass. Production output remains `dist/client/index.html` and `dist/server/index.cjs`; client output is 1,275.22 kB JavaScript / 361.06 kB gzip, 39.25 kB CSS / 9.40 kB gzip, and 0.96 kB HTML / 0.57 kB gzip. Server output is 3,178.39 kB. The existing large-chunk warning remains.
+- The custom-post route is covered with an injected Reddit adapter; no live Reddit post was created during automated verification. The moderator should restart playtest and invoke the new subreddit menu item for the final live SDK check.
+
+Current branch: `fix/devvit-create-app-post`. Source commit: `b5c8bdc86e4f2b644545b28d58d5b0b62f641ebd`.
