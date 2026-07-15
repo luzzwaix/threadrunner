@@ -94,6 +94,8 @@ export interface BossFrame {
   dangerWindow: BossDangerWindow | null
   safeLanes: readonly Lane[]
   blockedLanes: readonly Lane[]
+  /** Final authored route used only by the run-through presentation. */
+  finaleLane: Lane
 }
 
 const SUPPORT_HAZARDS: readonly HazardKind[] = [
@@ -345,6 +347,7 @@ export function getBossFrame(plan: BossEncounterPlan, state: BossEncounterState)
     elapsedSeconds: round(elapsedSeconds),
     encounterProgress: round(encounterProgress),
     secondsRemaining: round(Math.max(0, plan.survivalAtSeconds - elapsedSeconds)),
+    finaleLane: plan.attacks[2].safeRoute[plan.attacks[2].safeRoute.length - 1] ?? 1,
   }
 
   if (state.status === 'failed') {

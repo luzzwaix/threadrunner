@@ -251,6 +251,8 @@ type GameModel = {
   deathEventKey: number
   deathMutationReady: boolean
   mutationCuePlayed: boolean
+  deathPlayerLane: number
+  deathPlayerX: number
   deathFocusX: number
   deathFocusTimer: number
   hitStop: number
@@ -358,7 +360,7 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
     comboCount: 0, comboMultiplier: 1, comboTimer: 0, nearMisses: 0, shieldTimer: 0,
     milestone: 0, milestonePulse: 0, nextMilestone: 100, mutation, mutationIds: [], mutationDepths: {}, deathCause: null, deathTimer: 0,
     deathSequenceMs: 0, deathEventKey: 0, deathMutationReady: false, mutationCuePlayed: false,
-    deathFocusX: 0, deathFocusTimer: 0,
+    deathPlayerLane: 1, deathPlayerX: 0, deathFocusX: 0, deathFocusTimer: 0,
     hitStop: 0, restartTimer: 0, flash: 0, shake: 0, pop: 0, echoPulse: 0, popSide: 0,
     director: runtime.director, pendingHazards: runtime.pendingHazards, hazards: runtime.hazards,
     pickups: makePickups(), phasePlan, bossPlan: createWatchingThreadBossPlan(seed), bossState: createBossEncounterState(),
@@ -408,6 +410,8 @@ function restart(model: GameModel) {
   model.deathEventKey = 0
   model.deathMutationReady = false
   model.mutationCuePlayed = false
+  model.deathPlayerLane = 1
+  model.deathPlayerX = 0
   model.deathFocusX = 0
   model.deathFocusTimer = 0
   model.hitStop = 0
@@ -454,6 +458,8 @@ function finalizeRunDeathEcho(model: GameModel, cause: HazardKind | null) {
 function kill(model: GameModel, cause: HazardKind, focusX: number) {
   if (model.mode !== 'running') return
   finalizeRunDeathEcho(model, cause)
+  model.deathPlayerLane = model.lane
+  model.deathPlayerX = model.playerX
   model.mode = 'dying'
   model.deathCause = cause
   model.deathTimer = 0.82
@@ -1358,7 +1364,15 @@ function ReplyWallHazard({ hazard }: { hazard: Hazard }) {
           <RoundedBox args={[1.84, 2.52, 0.5]} radius={0.17} smoothness={3} castShadow>
             <meshStandardMaterial color="#681b35" emissive="#571026" emissiveIntensity={0.74} metalness={0.18} roughness={0.5} />
           </RoundedBox>
-          <AtlasBillboard tile="drama" position={[0, 0.08, 0.29]} size={[1.5, 1.5]} renderOrder={4} />
+          <RoundedBox position={[0, 0.08, 0.29]} args={[1.34, 0.92, 0.13]} radius={0.1} smoothness={2}>
+            <meshStandardMaterial color="#3b1730" emissive="#7b153d" emissiveIntensity={0.62} roughness={0.46} />
+          </RoundedBox>
+          {[0.3, 0.05, -0.2].map((y, line) => (
+            <mesh key={y} position={[-0.08, y, 0.38]}>
+              <boxGeometry args={[0.92 - line * 0.16, 0.055, 0.035]} />
+              <meshBasicMaterial color={line === 0 ? '#ff7892' : '#c9496c'} toneMapped={false} />
+            </mesh>
+          ))}
           {[-0.62, 0.62].map((x) => (
             <RoundedBox key={x} position={[x, index % 2 ? 0.48 : -0.46, 0.24]} args={[0.42, 0.34, 0.24]} radius={0.07} smoothness={2} castShadow>
               <meshStandardMaterial color="#e2385b" emissive="#9b163c" emissiveIntensity={0.76} />
@@ -1397,7 +1411,18 @@ function ArgumentBurstHazard({ hazard }: { hazard: Hazard }) {
               </mesh>
             )
           })}
-          <AtlasBillboard tile="drama" position={[0, 0, 0.23]} size={[1.12, 1.12]} renderOrder={4} />
+          <RoundedBox position={[0.13, 0.14, 0.24]} args={[0.88, 0.5, 0.14]} radius={0.08} smoothness={2}>
+            <meshStandardMaterial color="#4c1731" emissive="#8e173f" emissiveIntensity={0.72} />
+          </RoundedBox>
+          <RoundedBox position={[-0.18, -0.17, 0.29]} args={[0.68, 0.38, 0.13]} radius={0.07} smoothness={2}>
+            <meshStandardMaterial color="#751b3c" emissive="#b5234f" emissiveIntensity={0.68} />
+          </RoundedBox>
+          {[0.24, 0.08, -0.12].map((y, line) => (
+            <mesh key={y} position={[line === 2 ? -0.14 : 0.18, y, 0.37]}>
+              <boxGeometry args={[line === 2 ? 0.36 : 0.56 - line * 0.08, 0.045, 0.03]} />
+              <meshBasicMaterial color="#ff7892" toneMapped={false} />
+            </mesh>
+          ))}
         </group>
       ))}
     </>
@@ -1627,7 +1652,8 @@ function EchoPickups({ model }: { model: GameModel }) {
       if (!group) return
       const collecting = !pickup.active && pickup.collectTimer > 0
       const collectProgress = collecting ? 1 - pickup.collectTimer / 0.36 : 0
-      group.visible = collecting || (pickup.active && pickup.z < PLAYER_Z + 1)
+      const distanceFade = collecting ? 1 : THREE.MathUtils.smoothstep(pickup.z, -48, -24)
+      group.visible = collecting || (pickup.active && pickup.z < PLAYER_Z + 1 && distanceFade > 0.015)
       group.position.set(
         THREE.MathUtils.lerp(LANES[pickup.lane], model.playerX, collectProgress),
         0.98 + Math.sin(state.clock.elapsedTime * 4 + i) * 0.12 + collectProgress * 1.15,
@@ -1635,7 +1661,7 @@ function EchoPickups({ model }: { model: GameModel }) {
       )
       group.rotation.y += 0.04
       const scale = collecting ? Math.max(0.05, 1.18 * (1 - collectProgress)) : 1.08 + Math.sin(state.clock.elapsedTime * 5 + i) * 0.06
-      group.scale.setScalar(scale)
+      group.scale.setScalar(scale * distanceFade)
     })
   })
   return (
@@ -1659,7 +1685,7 @@ function EchoPickups({ model }: { model: GameModel }) {
             <>
               <mesh rotation={[0, 0, Math.PI / 4]}>
                 <octahedronGeometry args={[0.34, 0]} />
-                <meshStandardMaterial color="#9af8ff" emissive="#20cfff" emissiveIntensity={2.4} metalness={0.4} roughness={0.18} toneMapped={false} />
+                <meshStandardMaterial color="#9af8ff" emissive="#20cfff" emissiveIntensity={1.7} metalness={0.4} roughness={0.18} toneMapped={false} />
               </mesh>
               <mesh position={[0, -0.42, 0]} rotation={[0, 0, Math.PI]}>
                 <coneGeometry args={[0.08, 0.34, 4]} />
@@ -1673,12 +1699,15 @@ function EchoPickups({ model }: { model: GameModel }) {
   )
 }
 
-function PlayerGuide({ model }: { model: GameModel }) {
+function PlayerGuide({ model, presentation }: { model: GameModel; presentation: ScenePresentation }) {
   const guide = useRef<THREE.Group>(null)
   const shadow = useRef<THREE.Mesh>(null)
   useFrame((_, dt) => {
     if (!guide.current || !shadow.current) return
-    guide.current.position.x = THREE.MathUtils.damp(guide.current.position.x, model.playerX, 18, dt)
+    const playerX = presentation === 'run'
+      ? (model.mode === 'dying' || model.mode === 'dead' ? model.deathPlayerX : model.playerX)
+      : 0
+    guide.current.position.x = THREE.MathUtils.damp(guide.current.position.x, playerX, 18, dt)
     const heightFade = THREE.MathUtils.clamp(model.jumpY / 2, 0, 1)
     shadow.current.scale.setScalar(1 + heightFade * 0.34)
     ;(shadow.current.material as THREE.MeshBasicMaterial).opacity = 0.46 - heightFade * 0.32
@@ -1720,7 +1749,7 @@ function SpeedLines({ model }: { model: GameModel }) {
   )
 }
 
-function ImpactEffects({ model }: { model: GameModel }) {
+function ImpactEffects({ model, deathAnchorX }: { model: GameModel; deathAnchorX: number }) {
   const echoBurst = useRef<THREE.Group>(null)
   const burst = useRef<THREE.Group>(null)
   useFrame(() => {
@@ -1737,7 +1766,7 @@ function ImpactEffects({ model }: { model: GameModel }) {
     if (burst.current) {
       burst.current.visible = model.mode === 'dying' && model.deathTimer > 0.48
       const p = Math.min(1, (0.82 - model.deathTimer) / 0.58)
-      burst.current.position.set(model.playerX, 1.15, PLAYER_Z)
+      burst.current.position.set(deathAnchorX, 1.15, PLAYER_Z)
       burst.current.children.forEach((child, i) => {
         const a = (i / burst.current!.children.length) * Math.PI * 2
         child.position.set(Math.cos(a) * p * 1.8, Math.sin(a) * p * 1.6, -p * (i % 3) * 0.4)
@@ -1843,6 +1872,8 @@ function GameScene({
     && model.deathSequenceMs >= 2250
     ? 'reveal'
     : presentation
+  const deathAnchorX = model.mode === 'dying' || model.mode === 'dead' ? model.deathPlayerX : model.playerX
+  const threadCatOffsetX = presentation === 'run' ? deathAnchorX - model.playerX : -model.playerX
   useFrame((_, dt) => {
     if (active) updateModel(model, dt)
     if (!active) return
@@ -1871,13 +1902,13 @@ function GameScene({
       )}
       {presentation === 'run' && !model.bossStarted && <SpeedLines model={model} />}
       {presentation === 'run' && model.mode === 'running' && <EchoPickups model={model} />}
-      {presentation === 'run' && model.mode === 'running' && (
+      {presentation === 'run' && model.mode === 'running' && !model.bossStarted && (
         <DeathEcho trace={model.deathEchoTrace} currentDistance={() => model.distance} playerZ={PLAYER_Z} />
       )}
-      {presentation === 'run' && <Hazards model={model} />}
+      {presentation === 'run' && !model.bossStarted && <Hazards model={model} />}
       {presentation !== 'run' && <MemoryStage />}
-      <PlayerGuide model={model} />
-      <group visible={showIntactThreadCat}>
+      <PlayerGuide model={model} presentation={presentation} />
+      <group visible={showIntactThreadCat} position={[threadCatOffsetX, 0, 0]}>
         <ThreadCat
           model={model}
           presentation={threadCatPresentation}
@@ -1892,14 +1923,14 @@ function GameScene({
           eventKey={model.deathEventKey}
           seed={`${model.seed}:${model.deathEventKey}`}
           cause={model.deathCause ?? 'unknown'}
-          collisionDirection={[Math.sign(model.playerX - model.deathFocusX) || Math.sign(model.playerX) || 1, 0.12, 0.18]}
+          collisionDirection={[Math.sign(deathAnchorX - model.deathFocusX) || Math.sign(deathAnchorX) || 1, 0.12, 0.18]}
           fragmentCount={112}
           timelineMs={model.deathSequenceMs}
-          position={[model.playerX, 0.72 + model.jumpY, PLAYER_Z]}
+          position={[deathAnchorX, 0.72 + model.jumpY, PLAYER_Z]}
           scale={0.62}
         />
       )}
-      <ImpactEffects model={model} />
+      <ImpactEffects model={model} deathAnchorX={deathAnchorX} />
     </>
   )
 }
@@ -1917,6 +1948,12 @@ const HAZARD_LABELS: Record<HazardKind, string> = {
   gravity_distortion: 'Gravity Distortion',
   orbiting_shards: 'Orbiting Shards',
 }
+
+const BOSS_STAGE_PRESENTATION = [
+  { label: 'GAZE', instruction: 'FOLLOW THE OPEN LANE' },
+  { label: 'GRAB', instruction: 'MOVE, THEN JUMP' },
+  { label: 'COLLAPSE', instruction: 'LANE → JUMP → LANE' },
+] as const
 
 function deathPresentationLabel(model: GameModel) {
   if (model.bossStarted && model.bossState.status === 'failed') {
@@ -2388,6 +2425,9 @@ function App() {
       distance: Number(model.distance.toFixed(1)),
       milestone: model.milestone,
       deathCause: model.deathCause,
+      deathPosition: model.mode === 'dying' || model.mode === 'dead'
+        ? { lane: model.deathPlayerLane, x: Number(model.deathPlayerX.toFixed(2)) }
+        : null,
       speed: Number(model.speed.toFixed(1)),
       phase: (() => {
         const phase = getRunPhaseSnapshot(model.phasePlan, model.distance)
@@ -2412,6 +2452,7 @@ function App() {
           attack: frame.attack?.kind ?? null,
           safeLanes: frame.safeLanes,
           blockedLanes: frame.blockedLanes,
+          finaleLane: frame.finaleLane,
           secondsRemaining: frame.secondsRemaining,
           dailyComplete: model.dailyComplete,
         }
@@ -2506,6 +2547,16 @@ function App() {
   const pixelRatioCap = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1.4 : 1.65
   const phaseSnapshot = getRunPhaseSnapshot(model.phasePlan, model.distance)
   const bossFrame = getBossFrame(model.bossPlan, model.bossState)
+  const bossRailStage = bossFrame.stage === 'intro'
+    ? 0
+    : bossFrame.attack?.order ?? (bossFrame.stage === 'finale' || bossFrame.stage === 'survived' ? 3 : -1)
+  const bossInstruction = bossFrame.stage === 'intro'
+    ? BOSS_STAGE_PRESENTATION[0]
+    : bossFrame.stage === 'telegraph' && bossFrame.attack
+      ? BOSS_STAGE_PRESENTATION[bossFrame.attack.order]
+      : bossFrame.stage === 'finale'
+        ? { label: 'CORE EXPOSED', instruction: 'RUN THE OPEN THREAD' }
+        : null
   const presentedDeathCause = deathPresentationLabel(model)
   const communityCalloutElapsed = model.runElapsedSeconds
   const showCommunityCallout = appView === 'playing'
@@ -2626,8 +2677,12 @@ function App() {
           </header>
           <div className="community-intro">
             <div className="eyebrow">YESTERDAY SPOKE // TODAY'S TUNNEL LISTENED</div>
-            <h1>Yesterday's comments<br />became today's danger.</h1>
-            <p>Only strict, supported commands count. One person, one latest vote per category. Tomorrow the community shapes a new run.</p>
+            <h1>Yesterday's comments became today's danger.</h1>
+            <p className="community-rules">
+              <span>Duplicate supported commands count once.</span>
+              <span>Each person’s latest vote per category is used.</span>
+              <span>Tomorrow the community shapes a new run.</span>
+            </p>
           </div>
           <div className="vote-ledger">
             <div className="eyebrow">WINNING COMMANDS</div>
@@ -2711,11 +2766,22 @@ function App() {
         <div className="speed-meter"><i style={{ width: `${Math.min(100, (hud.speed / 18.8) * 100)}%` }} /></div>
       </div>
 
-      {model.bossStarted && !model.dailyComplete && bossFrame.attack && (
+      {model.bossStarted && !model.dailyComplete && hud.mode === 'running' && bossRailStage >= 0 && (
         <div className={`boss-status is-${bossFrame.stage}`}>
-          <span>{bossFrame.attack.kind.replaceAll('_', ' ').toUpperCase()}</span>
-          <i style={{ width: `${Math.round(bossFrame.encounterProgress * 100)}%` }} />
-          <small>{Math.ceil(bossFrame.secondsRemaining)}s SURVIVE</small>
+          <div className="boss-progress-rail" data-testid="boss-progress-rail">
+            {BOSS_STAGE_PRESENTATION.map((stage, index) => (
+              <span
+                key={stage.label}
+                className={index < bossRailStage ? 'is-complete' : index === bossRailStage ? 'is-current' : ''}
+              >
+                <i />{stage.label}
+              </span>
+            ))}
+          </div>
+          <div className={`boss-instruction ${bossInstruction ? 'is-visible' : ''}`}>
+            <small>{bossInstruction?.label ?? 'THE WATCHING THREAD'}</small>
+            <strong>{bossInstruction?.instruction ?? `${Math.ceil(bossFrame.secondsRemaining)}s SURVIVE`}</strong>
+          </div>
         </div>
       )}
 

@@ -121,11 +121,11 @@ export function PhaseEnvironment({ snapshot, distance, bossActive = false }: Pha
     for (let index = 0; index < RIB_COUNT; index += 1) {
       const z = wrappedZ(index, 9, distance)
       const alternate = index % 2 === 0 ? -1 : 1
-      const calmOn = index % 2 === 0 ? 1 : 0.001
-      const leftOpen = index % 5 === 1 ? 0.001 : 1
-      const rightOpen = index % 4 === 2 ? 0.001 : 1
-      const upperLeftOpen = index % 3 === 0 ? 0.001 : 1
-      const upperRightOpen = index % 4 === 0 ? 0.001 : 1
+      const calmOn = index % 3 === 0 ? 1 : 0.001
+      const collapseLeftPresence = index % 3 === 0 ? 1 : 0.001
+      const collapseRightPresence = index % 4 === 2 ? 1 : 0.001
+      const collapseUpperLeftPresence = index % 4 === 1 ? 1 : 0.001
+      const collapseUpperRightPresence = index % 5 === 3 ? 1 : 0.001
       const breakAmount = 0.15 + (index % 4) * 0.085
       const leftFall = (index % 3) * 0.22
       const rightRise = ((index + 1) % 3) * 0.16
@@ -136,55 +136,59 @@ export function PhaseEnvironment({ snapshot, distance, bossActive = false }: Pha
       // opens an asymmetric central weave toward the distant boss.
       setInstance(
         ribMesh, base, dummy,
-        mix(-5.72, -4.52, -5.28 - breakAmount, calmWeight, pressureWeight, collapseWeight),
-        mix(3.7, 3.25, 3.12 - leftFall, calmWeight, pressureWeight, collapseWeight), z,
+        mix(-6.02, -4.02, -5.28 - breakAmount, calmWeight, pressureWeight, collapseWeight),
+        mix(3.7, 2.92, 3.12 - leftFall, calmWeight, pressureWeight, collapseWeight), z,
         0, 0,
         mix(-0.12, -0.06, -0.24 - breakAmount * alternate, calmWeight, pressureWeight, collapseWeight),
-        mix(0.16 * calmOn, 0.24, 0.18 * leftOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(7.9 * calmOn, 6.9, 5.65 * leftOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(0.34 * calmOn, 0.46, 0.32 * leftOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.16 * calmOn, 0.25, 0.18 * collapseLeftPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(7.9 * calmOn, 6.15, 5.65 * collapseLeftPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.48, 0.32 * collapseLeftPresence, calmWeight, pressureWeight, collapseWeight),
       )
       setInstance(
         ribMesh, base + 1, dummy,
-        mix(5.72, 4.52, 5.12 + breakAmount * 0.82, calmWeight, pressureWeight, collapseWeight),
-        mix(3.7, 3.25, 3.08 + rightRise, calmWeight, pressureWeight, collapseWeight), z,
+        mix(6.02, 4.02, 5.12 + breakAmount * 0.82, calmWeight, pressureWeight, collapseWeight),
+        mix(3.7, 2.92, 3.08 + rightRise, calmWeight, pressureWeight, collapseWeight), z,
         0, 0,
         mix(0.12, 0.06, 0.2 + breakAmount * 0.72, calmWeight, pressureWeight, collapseWeight),
-        mix(0.16 * calmOn, 0.24, 0.18 * rightOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(7.9 * calmOn, 6.9, 5.5 * rightOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(0.34 * calmOn, 0.46, 0.32 * rightOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(0.16 * calmOn, 0.25, 0.18 * collapseRightPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(7.9 * calmOn, 6.15, 5.5 * collapseRightPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.48, 0.32 * collapseRightPresence, calmWeight, pressureWeight, collapseWeight),
       )
       setInstance(
         ribMesh, base + 2, dummy,
-        mix(-2.72, -2.22, -3.25 - breakAmount, calmWeight, pressureWeight, collapseWeight),
-        mix(7.52, 5.82, 6.68 - leftFall, calmWeight, pressureWeight, collapseWeight), z,
+        mix(-2.92, -1.96, -3.25 - breakAmount, calmWeight, pressureWeight, collapseWeight),
+        mix(7.52, 5.18, 6.68 - leftFall, calmWeight, pressureWeight, collapseWeight), z,
         0, 0,
         mix(-0.02, -0.025, -0.18 - breakAmount, calmWeight, pressureWeight, collapseWeight),
-        mix(5.55 * calmOn, 4.45, (2.35 + breakAmount) * upperLeftOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(0.15 * calmOn, 0.22, 0.17 * upperLeftOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(0.34 * calmOn, 0.46, 0.32 * upperLeftOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(5.85 * calmOn, 3.92, (2.35 + breakAmount) * collapseUpperLeftPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(0.15 * calmOn, 0.22, 0.17 * collapseUpperLeftPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.48, 0.32 * collapseUpperLeftPresence, calmWeight, pressureWeight, collapseWeight),
       )
       setInstance(
         ribMesh, base + 3, dummy,
-        mix(2.72, 2.22, 3.12 + breakAmount * 0.74, calmWeight, pressureWeight, collapseWeight),
-        mix(7.52, 5.82, 6.42 + rightRise, calmWeight, pressureWeight, collapseWeight), z,
+        mix(2.92, 1.96, 3.12 + breakAmount * 0.74, calmWeight, pressureWeight, collapseWeight),
+        mix(7.52, 5.18, 6.42 + rightRise, calmWeight, pressureWeight, collapseWeight), z,
         0, 0,
         mix(0.02, 0.025, 0.16 + breakAmount * 0.8, calmWeight, pressureWeight, collapseWeight),
-        mix(5.55 * calmOn, 4.45, (2.18 + breakAmount) * upperRightOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(0.15 * calmOn, 0.22, 0.17 * upperRightOpen, calmWeight, pressureWeight, collapseWeight),
-        mix(0.34 * calmOn, 0.46, 0.32 * upperRightOpen, calmWeight, pressureWeight, collapseWeight),
+        mix(5.85 * calmOn, 3.92, (2.18 + breakAmount) * collapseUpperRightPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(0.15 * calmOn, 0.22, 0.17 * collapseUpperRightPresence, calmWeight, pressureWeight, collapseWeight),
+        mix(0.34 * calmOn, 0.48, 0.32 * collapseUpperRightPresence, calmWeight, pressureWeight, collapseWeight),
       )
     }
     ribMesh.instanceMatrix.needsUpdate = true
 
     for (let index = 0; index < THREAD_COUNT; index += 1) {
       const bossVisibility = !bossActive || index % 4 === 0 ? 1 : 0.001
-      const calmActive = index < 8 ? 1 : 0.001
-      const calmSide = index % 2 === 0 ? -1 : 1
-      const calmBay = Math.floor(index / 2)
-      const calmZ = wrappedZ(calmBay, 27, distance, 2) - (index % 2) * 0.55
-      const calmX = calmSide * (5.22 + (calmBay % 2) * 0.24)
-      const calmY = 1.45 + (calmBay % 3) * 1.48
+      const calmActive = index < 12 ? 1 : 0.001
+      const calmFrame = Math.floor(index / 4)
+      const calmSlot = index % 4
+      const calmSide = calmFrame % 2 === 0 ? -1 : 1
+      const calmHorizontal = calmSlot < 2
+      const calmZ = wrappedZ(calmFrame, 40, distance, 2.5)
+      const calmX = calmSide * 5.35 + (calmHorizontal ? 0 : (calmSlot === 2 ? -1.48 : 1.48))
+      const calmY = calmHorizontal ? (calmSlot === 0 ? 1.16 : 4.72) : 2.94
+      const calmScaleX = calmActive * (calmHorizontal ? 1.56 : 0.09)
+      const calmScaleY = calmActive * (calmHorizontal ? 0.09 : 1.78)
 
       const pressureBridge = index >= 24
       const pressureStack = pressureBridge ? index - 24 : Math.floor(index / 6)
@@ -192,11 +196,11 @@ export function PhaseEnvironment({ snapshot, distance, bossActive = false }: Pha
       const pressureLevel = pressureSlot % 3
       const pressureSide = pressureSlot < 3 ? -1 : 1
       const pressureZ = wrappedZ(pressureStack, 29.5, distance, 3) - pressureLevel * 0.62
-      const pressureX = pressureBridge ? 0 : pressureSide * (4.14 + pressureLevel * 0.08)
-      const pressureY = pressureBridge ? 5.18 : 1.18 + pressureLevel * 1.22
+      const pressureX = pressureBridge ? 0 : pressureSide * (3.7 + pressureLevel * 0.06)
+      const pressureY = pressureBridge ? 5.02 : 1.06 + pressureLevel * 1.16
 
       const collapseBridge = index >= 24
-      const collapseActive = index < 16 || index >= 26 ? 1 : 0.001
+      const collapseActive = index < 10 || index === 26 ? 1 : 0.001
       const collapseSide = index % 2 === 0 ? -1 : 1
       const collapseBand = collapseBridge ? index - 24 : Math.floor(index / 2)
       const collapseZ = wrappedZ(collapseBand, 18, distance, 3.5) - (index % 3) * 0.42
@@ -212,10 +216,10 @@ export function PhaseEnvironment({ snapshot, distance, bossActive = false }: Pha
         mix(calmY, pressureY, collapseY + motion * 0.06, calmWeight, pressureWeight, collapseWeight),
         mix(calmZ, pressureZ, collapseZ, calmWeight, pressureWeight, collapseWeight),
         0,
-        mix(calmSide * -0.18, pressureBridge ? 0 : pressureSide * -0.22, collapseSide * -0.18, calmWeight, pressureWeight, collapseWeight),
-        mix(calmSide * 0.025, pressureBridge ? (index % 2 ? 0.035 : -0.035) : pressureSide * 0.025, collapseSide * (0.22 + (index % 3) * 0.08), calmWeight, pressureWeight, collapseWeight),
-        bossVisibility * mix(calmActive * (1.46 + (calmBay % 2) * 0.34), pressureBridge ? 7.7 : 1.58 + pressureLevel * 0.12, collapseActive * (collapseBridge ? 2.12 : 1.02 + (index % 3) * 0.28), calmWeight, pressureWeight, collapseWeight),
-        bossVisibility * mix(calmActive * 0.24, pressureBridge ? 0.14 : 0.31, collapseActive * 0.075, calmWeight, pressureWeight, collapseWeight),
+        mix(0, pressureBridge ? 0 : pressureSide * -0.22, collapseSide * -0.18, calmWeight, pressureWeight, collapseWeight),
+        mix(0, pressureBridge ? (index % 2 ? 0.035 : -0.035) : pressureSide * 0.025, collapseSide * (0.22 + (index % 3) * 0.08), calmWeight, pressureWeight, collapseWeight),
+        bossVisibility * mix(calmScaleX, pressureBridge ? 7.25 : 1.92 + pressureLevel * 0.13, collapseActive * (collapseBridge ? 2.12 : 1.02 + (index % 3) * 0.28), calmWeight, pressureWeight, collapseWeight),
+        bossVisibility * mix(calmScaleY, pressureBridge ? 0.16 : 0.39, collapseActive * 0.075, calmWeight, pressureWeight, collapseWeight),
         bossVisibility * mix(calmActive * 0.13, pressureBridge ? 0.22 : 0.18, collapseActive * 0.15, calmWeight, pressureWeight, collapseWeight),
       )
     }
@@ -223,7 +227,7 @@ export function PhaseEnvironment({ snapshot, distance, bossActive = false }: Pha
 
     for (let index = 0; index < FRACTURE_COUNT; index += 1) {
       const bossVisibility = !bossActive || index % 4 === 0 ? 1 : 0.001
-      const active = (index % 5 === 4 ? 0.001 : collapseWeight) * bossVisibility
+      const active = (index % 3 === 0 ? collapseWeight : 0.001) * bossVisibility
       const side = index % 2 === 0 ? -1 : 1
       const cluster = Math.floor(index / 4)
       const slot = index % 4
@@ -263,11 +267,11 @@ export function PhaseEnvironment({ snapshot, distance, bossActive = false }: Pha
     }
     if (threadMaterial.current) {
       setPhaseColor(threadMaterial.current.color, CALM_THREAD, PRESSURE_THREAD, COLLAPSE_THREAD, calmWeight, pressureWeight, collapseWeight)
-      threadMaterial.current.opacity = mix(0.26, 0.5, 0.3, calmWeight, pressureWeight, collapseWeight) * (bossActive ? 0.42 : 1)
+      threadMaterial.current.opacity = mix(0.24, 0.46, 0.24, calmWeight, pressureWeight, collapseWeight) * (bossActive ? 0.42 : 1)
     }
     if (fractureMaterial.current) {
       fractureMaterial.current.color.copy(COLLAPSE_CRACK).lerp(COLLAPSE_THREAD, collapseWeight * 0.58)
-      fractureMaterial.current.opacity = collapseWeight * 0.48 * (bossActive ? 0.35 : 1)
+      fractureMaterial.current.opacity = collapseWeight * 0.38 * (bossActive ? 0.35 : 1)
     }
     if (laneMaterial.current) laneMaterial.current.opacity = bossActive ? 0.025 : mix(0.08, 0.1, 0.16, calmWeight, pressureWeight, collapseWeight)
     if (phaseLight.current) {

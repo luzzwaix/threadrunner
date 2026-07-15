@@ -114,6 +114,16 @@ export function runBossDirectorSelfTest(): BossDirectorSelfTestResult {
       problems.push(`${seed}: first attack incorrectly teaches a simultaneous jump response`)
     }
 
+    const finaleFrame = getBossFrame(first, {
+      elapsedSeconds: first.finaleStartSeconds + 0.1,
+      status: 'running',
+      failedAtSeconds: null,
+    })
+    const expectedFinaleLane = first.attacks[2].safeRoute[first.attacks[2].safeRoute.length - 1]
+    if (finaleFrame.stage !== 'finale' || finaleFrame.finaleLane !== expectedFinaleLane) {
+      problems.push(`${seed}: finale presentation does not preserve the final authored lane`)
+    }
+
     let survived = createBossEncounterState()
     for (let index = 0; index < 200 && survived.status === 'running'; index += 1) {
       survived = advanceBossEncounter(first, survived, 0.1)

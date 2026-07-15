@@ -38,6 +38,9 @@ interface BossResources {
     warningEdge: THREE.MeshBasicMaterial
     safe: THREE.MeshBasicMaterial
     safeEdge: THREE.MeshBasicMaterial
+    finaleSafe: THREE.MeshBasicMaterial
+    finaleSafeEdge: THREE.MeshBasicMaterial
+    finaleCore: THREE.MeshBasicMaterial
     fracture: THREE.MeshStandardMaterial
   }
 }
@@ -103,6 +106,18 @@ function useBossResources(): BossResources {
       }),
       safeEdge: new THREE.MeshBasicMaterial({
         color: '#d9fbff', transparent: true, opacity: 0.78,
+        depthWrite: false, toneMapped: false,
+      }),
+      finaleSafe: new THREE.MeshBasicMaterial({
+        color: '#55e8f5', transparent: true, opacity: 0,
+        depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      }),
+      finaleSafeEdge: new THREE.MeshBasicMaterial({
+        color: '#e9ffff', transparent: true, opacity: 0,
+        depthWrite: false, toneMapped: false,
+      }),
+      finaleCore: new THREE.MeshBasicMaterial({
+        color: '#e9ffff', transparent: true, opacity: 0,
         depthWrite: false, toneMapped: false,
       }),
       fracture: new THREE.MeshStandardMaterial({
@@ -186,21 +201,30 @@ function WatchingEntity({
   const loop = useRef<THREE.Mesh>(null)
   const fragments = useRef<THREE.Group>(null)
   const ribs = useRef<THREE.Group>(null)
+  const finaleCore = useRef<THREE.Mesh>(null)
 
   useFrame((state, dt) => {
-    if (!entity.current || !shell.current || !iris.current || !pupil.current || !fragments.current || !ribs.current) return
+    if (!entity.current || !shell.current || !iris.current || !pupil.current || !fragments.current || !ribs.current || !finaleCore.current) return
     const time = state.clock.elapsedTime
     const intro = frame.stage === 'intro' ? smoothstep(frame.attackProgress) : 1
     const finale = frame.stage === 'finale' || frame.stage === 'survived'
       ? smoothstep(frame.attackProgress)
       : 0
+    const finaleReveal = smoothstep(finale / 0.35)
     const failed = frame.stage === 'failed' ? 1 : 0
-    const targetScale = (0.32 + intro * 0.68) * (1 + finale * 0.09) * (1 - failed * 0.08)
+    const finaleCollapse = smoothstep((finale - 0.56) / 0.44)
+    const targetScale = (0.32 + intro * 0.68) * (1 + finale * 0.12) * (1 - finaleCollapse * 0.56) * (1 - failed * 0.08)
     const dampedScale = THREE.MathUtils.damp(entity.current.scale.x, targetScale, 5.4, dt)
     entity.current.scale.setScalar(dampedScale)
     entity.current.position.y = THREE.MathUtils.damp(
       entity.current.position.y,
       -1.1 + intro * 1.1 + finale * 0.55,
+      4.8,
+      dt,
+    )
+    entity.current.position.z = THREE.MathUtils.damp(
+      entity.current.position.z,
+      playerZ - 34 + finale * 8.5,
       4.8,
       dt,
     )
@@ -211,7 +235,7 @@ function WatchingEntity({
     const collapse = kind === 'collapse_pattern' ? active + telegraph * 0.35 : 0
     entity.current.rotation.z = THREE.MathUtils.damp(
       entity.current.rotation.z,
-      Math.sin(time * 13) * 0.018 * collapse,
+      Math.sin(time * (finale ? 18 : 13)) * (0.018 * collapse + finale * 0.055) + finaleCollapse * 0.28,
       8,
       dt,
     )
@@ -234,7 +258,7 @@ function WatchingEntity({
       kind === 'gaze_sweep' ? 8 : 2.2,
       dt,
     )
-    const eyeOpen = finale ? Math.max(0.12, 1 - finale * 0.88) : 1
+    const eyeOpen = finale ? Math.max(0.08, 1 - finale * 0.92) : 1
     shell.current.scale.y = THREE.MathUtils.damp(shell.current.scale.y, eyeOpen, 7, dt)
     iris.current.scale.y = THREE.MathUtils.damp(iris.current.scale.y, eyeOpen, 7, dt)
     pupil.current.scale.y = THREE.MathUtils.damp(
@@ -247,14 +271,33 @@ function WatchingEntity({
     iris.current.scale.x = eyePulse
     iris.current.scale.z = eyePulse
 
-    fragments.current.rotation.z += dt * (frame.stage === 'intro' ? 0.008 : 0.025 + collapse * 0.04)
-    const fragmentScale = 0.74 + intro * 0.14 + collapse * 0.05
+    fragments.current.rotation.z += dt * (frame.stage === 'intro' ? 0.008 : 0.025 + collapse * 0.04 + finale * 0.72)
+    const fragmentScale = 0.74 + intro * 0.14 + collapse * 0.05 + finale * 0.48
     fragments.current.scale.setScalar(fragmentScale)
-    ribs.current.rotation.z = Math.sin(time * 0.7) * 0.012 + collapse * Math.sin(time * 11) * 0.012
+    ribs.current.rotation.z = Math.sin(time * 0.7) * 0.012 + collapse * Math.sin(time * 11) * 0.012 + finale * Math.sin(time * 16) * 0.08
+    ribs.current.scale.x = 1 + finale * 0.42
+    ribs.current.scale.y = 1 - finaleCollapse * 0.52
+    const corePulse = 0.2 + finale * (1.08 + Math.sin(time * 11) * 0.08)
+    finaleCore.current.scale.setScalar(corePulse)
+    finaleCore.current.position.x = THREE.MathUtils.damp(
+      finaleCore.current.position.x,
+      (LANE_CENTERS[frame.finaleLane] / Math.max(0.3, dampedScale)) * finaleReveal,
+      14,
+      dt,
+    )
+    resources.material.finaleSafe.opacity = finaleReveal * (1 - finaleCollapse * 0.58) * 0.16
+    resources.material.finaleSafeEdge.opacity = finaleReveal * (1 - finaleCollapse * 0.35) * 0.92
+    resources.material.finaleCore.opacity = finaleReveal * (1 - finaleCollapse * 0.64)
     resources.material.iris.emissiveIntensity = THREE.MathUtils.damp(
       resources.material.iris.emissiveIntensity,
       1.4 + telegraph * 1.1 + active * (kind === 'gaze_sweep' ? 1.35 : 0.45),
       7,
+      dt,
+    )
+    resources.material.shell.emissiveIntensity = THREE.MathUtils.damp(
+      resources.material.shell.emissiveIntensity,
+      0.68 * (1 - finale * 0.82),
+      6,
       dt,
     )
   })
@@ -313,6 +356,13 @@ function WatchingEntity({
         material={resources.material.pupil}
         position={[0, 4.65, 1.01]}
         scale={[0.22, 0.69, 0.12]}
+      />
+      <mesh
+        ref={finaleCore}
+        geometry={resources.geometry.orb}
+        material={resources.material.finaleCore}
+        position={[0, 4.65, 1.22]}
+        scale={0.2}
       />
 
       <group ref={fragments} position={[0, 4.65, 0]}>
@@ -388,7 +438,7 @@ function CollapseGeometry({
   const support = threat.source === 'support_hazard'
   return (
     <group position={[LANE_CENTERS[threat.lane], 0, playerZ - 5]}>
-      {[-2.7, -0.9, 0.9, 2.7].map((z, index) => (
+      {(support ? [-1.35, 1.35] : [-2.7, -0.9, 0.9, 2.7]).map((z, index) => (
         <mesh
           key={z}
           geometry={support ? resources.geometry.chevron : resources.geometry.cube}
@@ -402,8 +452,43 @@ function CollapseGeometry({
             ? [-Math.PI / 2, 0, index % 2 ? 0.34 : -0.34]
             : [0.05, index % 2 ? 0.12 : -0.12, index % 2 ? 0.13 : -0.13]}
           scale={support
-            ? [0.26, 0.5, 0.26]
+            ? [0.2, 0.36, 0.2]
             : [0.7, active ? 0.18 : 0.06, 1.45]}
+        />
+      ))}
+    </group>
+  )
+}
+
+function FinaleRunway({
+  lane,
+  progress,
+  playerZ,
+  resources,
+}: {
+  lane: Lane
+  progress: number
+  playerZ: number
+  resources: BossResources
+}) {
+  const reveal = smoothstep(progress / 0.38)
+  const collapse = smoothstep((progress - 0.7) / 0.3)
+  return (
+    <group position={[LANE_CENTERS[lane], 0, playerZ - 8]}>
+      <mesh
+        geometry={resources.geometry.cube}
+        material={resources.material.finaleSafe}
+        position={[0, 0.028, -2.7]}
+        scale={[1.58 * reveal, 0.02, 10.4 * reveal * (1 - collapse * 0.24)]}
+      />
+      {[-5.8, -2.4, 1, 4.4].map((z) => (
+        <mesh
+          key={z}
+          geometry={resources.geometry.chevron}
+          material={resources.material.finaleSafeEdge}
+          position={[0, 0.064, z]}
+          rotation={[-Math.PI / 2, 0, Math.PI]}
+          scale={[0.24 * reveal * (1 - collapse * 0.35), 0.5, 0.24 * reveal * (1 - collapse * 0.35)]}
         />
       ))}
     </group>
@@ -521,6 +606,9 @@ export function WatchingThreadBoss({ frame, playerZ, visible }: WatchingThreadBo
     <group ref={root} visible={visible}>
       <WatchingEntity frame={frame} playerZ={playerZ} resources={resources} />
       <LaneTelegraphs frame={frame} playerZ={playerZ} resources={resources} />
+      {(frame.stage === 'finale' || frame.stage === 'survived') && (
+        <FinaleRunway lane={frame.finaleLane} progress={frame.attackProgress} playerZ={playerZ} resources={resources} />
+      )}
     </group>
   )
 }
