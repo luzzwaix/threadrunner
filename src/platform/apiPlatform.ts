@@ -5,9 +5,16 @@ import type { DailyRunConfig } from '../domain/dailyRun'
 
 async function parseJsonOrThrow<T>(res: Response, endpoint: string): Promise<T> {
   if (!res.ok) {
-    throw new Error(`ApiThreadRunnerPlatform: ${endpoint} failed with HTTP ${res.status}`)
+    throw new ApiPlatformError(endpoint, res.status)
   }
   return (await res.json()) as T
+}
+
+export class ApiPlatformError extends Error {
+  constructor(public readonly endpoint: string, public readonly status: number) {
+    super(`ApiThreadRunnerPlatform: ${endpoint} failed with HTTP ${status}`)
+    this.name = 'ApiPlatformError'
+  }
 }
 
 export class ApiThreadRunnerPlatform implements ThreadRunnerPlatform {
@@ -17,11 +24,15 @@ export class ApiThreadRunnerPlatform implements ThreadRunnerPlatform {
     this.baseUrl = baseUrl
   }
 
+  private endpoint(path: string, params?: URLSearchParams): string {
+    const query = params?.toString()
+    return `${this.baseUrl}/${path}${query ? `?${query}` : ''}`
+  }
+
   async getCurrentUser(): Promise<PlatformUser | null> {
-    // Devvit resolves the real user server-side from request context. There
-    // is no /api/me endpoint in this pass, so fail explicitly instead of
-    // returning a fake identity that would silently mask the missing route.
-    throw new Error('ApiThreadRunnerPlatform.getCurrentUser is not implemented: no /api/me endpoint in this pass')
+    const endpoint = this.endpoint('me')
+    const res = await fetch(endpoint)
+    return parseJsonOrThrow<PlatformUser>(res, endpoint)
   }
 
   async getComments(date?: string): Promise<CommunityComment[]> {
@@ -47,7 +58,7 @@ export class ApiThreadRunnerPlatform implements ThreadRunnerPlatform {
   async getTodayRunConfig(date?: string): Promise<DailyRunConfig> {
     const params = new URLSearchParams()
     if (date) params.set('date', date)
-    const endpoint = `${this.baseUrl}/daily-run?${params.toString()}`
+    const endpoint = this.endpoint('daily-run', params)
     const res = await fetch(endpoint)
     return parseJsonOrThrow<DailyRunConfig>(res, endpoint)
   }
@@ -55,46 +66,51 @@ export class ApiThreadRunnerPlatform implements ThreadRunnerPlatform {
   async getCommunityResults(date?: string): Promise<CommunityResults> {
     const params = new URLSearchParams()
     if (date) params.set('date', date)
-    const endpoint = `${this.baseUrl}/community-results?${params.toString()}`
+    const endpoint = this.endpoint('community-results', params)
     const res = await fetch(endpoint)
     return parseJsonOrThrow<CommunityResults>(res, endpoint)
   }
 
   async loadProfile(): Promise<ThreadRunnerProfileV1> {
-    const endpoint = `${this.baseUrl}/profile`
+    const endpoint = this.endpoint('profile')
     const res = await fetch(endpoint)
     return parseJsonOrThrow<ThreadRunnerProfileV1>(res, endpoint)
   }
 
   async saveProfile(profile: ThreadRunnerProfileV1): Promise<void> {
-    const endpoint = `${this.baseUrl}/profile`
+    const endpoint = this.endpoint('profile')
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(profile),
     })
     if (!res.ok) {
-      throw new Error(`ApiThreadRunnerPlatform: POST ${endpoint} failed with HTTP ${res.status}`)
+      throw new ApiPlatformError(`POST ${endpoint}`, res.status)
     }
   }
 
   async getLeaderboard(limit?: number): Promise<LeaderboardEntry[]> {
     const params = new URLSearchParams()
     if (limit) params.set('limit', String(limit))
-    const endpoint = `${this.baseUrl}/leaderboard?${params.toString()}`
+    const endpoint = this.endpoint('leaderboard', params)
     const res = await fetch(endpoint)
     return parseJsonOrThrow<LeaderboardEntry[]>(res, endpoint)
   }
 
   async submitScore(entry: LeaderboardEntry): Promise<void> {
-    const endpoint = `${this.baseUrl}/run`
+    const endpoint = this.endpoint('run')
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...entry, runId: entry.id }),
+      body: JSON.stringify({
+        runId: entry.id,
+        score: entry.score,
+        echo: entry.echo,
+        date: entry.date,
+      }),
     })
-    if (!res.ok) {
-      throw new Error(`ApiThreadRunnerPlatform: POST ${endpoint} failed with HTTP ${res.status}`)
-    }
+    // A retry after a lost response is already durably recorded server-side.
+    if (res.status === 409) return
+    if (!res.ok) throw new ApiPlatformError(`POST ${endpoint}`, res.status)
   }
 }

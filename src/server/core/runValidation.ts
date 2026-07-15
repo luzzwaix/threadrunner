@@ -7,7 +7,6 @@ export type ValidationResult<T> =
 const MAX_SCORE = 1_000_000
 const MAX_ECHO = 1_000_000
 const MAX_RUN_ID_LENGTH = 200
-const MAX_DISPLAY_NAME_LENGTH = 64
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 function record(value: unknown): Record<string, unknown> {
@@ -44,6 +43,8 @@ function isNonNegativeIntegerWithinBounds(value: unknown, max: number): value is
 export function validateRunSubmission(
   body: unknown,
   authenticatedUserId: string,
+  authenticatedDisplayName: string,
+  now: () => Date = () => new Date(),
 ): ValidationResult<LeaderboardEntry> {
   const source = record(body)
   const errors: string[] = []
@@ -65,19 +66,6 @@ export function validateRunSubmission(
     errors.push('date must be a valid YYYY-MM-DD calendar date')
   }
 
-  let createdAtIso = ''
-  if (source.createdAt === undefined) {
-    createdAtIso = new Date().toISOString()
-  } else if (typeof source.createdAt === 'string' && Number.isFinite(Date.parse(source.createdAt))) {
-    createdAtIso = new Date(source.createdAt).toISOString()
-  } else {
-    errors.push('createdAt must be a valid ISO timestamp when provided')
-  }
-
-  if (!isBoundedNonEmptyString(source.displayName, MAX_DISPLAY_NAME_LENGTH)) {
-    errors.push(`displayName must be a non-empty string up to ${MAX_DISPLAY_NAME_LENGTH} characters`)
-  }
-
   if (errors.length > 0) {
     return { ok: false, errors }
   }
@@ -87,11 +75,11 @@ export function validateRunSubmission(
     value: {
       id: runIdCandidate as string,
       userId: authenticatedUserId,
-      displayName: source.displayName as string,
+      displayName: authenticatedDisplayName,
       score: source.score as number,
       echo: source.echo as number,
       date: source.date as string,
-      createdAt: createdAtIso,
+      createdAt: now().toISOString(),
     },
   }
 }

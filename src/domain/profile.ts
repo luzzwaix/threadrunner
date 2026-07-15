@@ -1,4 +1,4 @@
-import { getDailySeed, type DailyRunConfig } from './dailyRun'
+import { getDailySeed, normalizeActiveTheme, type DailyRunConfig } from './dailyRun'
 import {
   MUTATION_CATALOG,
   getMutationById,
@@ -156,6 +156,7 @@ function dailyConfig(value: unknown, fallbackDate: string): DailyRunConfig {
     trap: 'drama',
     blessing: 'wholesome',
     mutation: 'alien',
+    activeTheme: normalizeActiveTheme(source.activeTheme),
   } as const
   return {
     ...modifiers,

@@ -12,6 +12,10 @@ export type BlessingId = (typeof COMMAND_WHITELIST.bless)[number]
 export type MutationThemeId = (typeof COMMAND_WHITELIST.mutate)[number]
 export type CommandValue = CurseId | TrapId | BlessingId | MutationThemeId
 
+export const ACTIVE_THEME_KEYS = ['curse_cats', 'trap_drama', 'bless_wholesome', 'mutate_alien'] as const
+export type ActiveTheme = (typeof ACTIVE_THEME_KEYS)[number]
+export const DEFAULT_ACTIVE_THEME: ActiveTheme = 'curse_cats'
+
 export interface CommunityCommentInput {
   id: string
   body: string
@@ -43,6 +47,7 @@ export interface DailyRunConfig {
   trap: TrapId
   blessing: BlessingId
   mutation: MutationThemeId
+  activeTheme: ActiveTheme
   seed: string
   date: string
 }
@@ -142,30 +147,59 @@ export function stableHash(value: string): string {
 
 export function getDailySeed(
   date: Date | string = new Date(),
-  modifiers: Pick<DailyRunConfig, 'curse' | 'trap' | 'blessing' | 'mutation'> = {
+  modifiers: Pick<DailyRunConfig, 'curse' | 'trap' | 'blessing' | 'mutation'> & { activeTheme?: ActiveTheme } = {
     curse: 'cats',
     trap: 'drama',
     blessing: 'wholesome',
     mutation: 'alien',
+    activeTheme: DEFAULT_ACTIVE_THEME,
   },
 ): string {
   const day = normalizeDailyDate(date)
-  const source = `${day}|${modifiers.curse}|${modifiers.trap}|${modifiers.blessing}|${modifiers.mutation}`
+  const activeTheme = modifiers.activeTheme ?? DEFAULT_ACTIVE_THEME
+  const source = `${day}|${modifiers.curse}|${modifiers.trap}|${modifiers.blessing}|${modifiers.mutation}|${activeTheme}`
   return `threadrunner-${day}-${stableHash(source)}`
+}
+
+export function normalizeActiveTheme(value: unknown): ActiveTheme {
+  return typeof value === 'string' && ACTIVE_THEME_KEYS.includes(value as ActiveTheme)
+    ? value as ActiveTheme
+    : DEFAULT_ACTIVE_THEME
+}
+
+/** Deterministic local-development winner; production selection remains server authoritative. */
+export function calculateActiveTheme(votes: CommandVoteCounts, date: Date | string): ActiveTheme {
+  const tallies: ReadonlyArray<readonly [ActiveTheme, number]> = [
+    ['curse_cats', votes.curse.cats],
+    ['trap_drama', votes.trap.drama],
+    ['bless_wholesome', votes.bless.wholesome],
+    ['mutate_alien', votes.mutate.alien],
+  ]
+  const maximum = Math.max(...tallies.map(([, count]) => count))
+  if (maximum <= 0) return DEFAULT_ACTIVE_THEME
+  const finalists = tallies.filter(([, count]) => count === maximum).map(([theme]) => theme)
+  return finalists[parseInt(stableHash(`${normalizeDailyDate(date)}|active-theme`), 16) % finalists.length]
+    ?? DEFAULT_ACTIVE_THEME
 }
 
 /** `date` is the voting day; the returned config is for the following UTC day. */
 export function calculateTomorrowConfig(votes: CommandVoteCounts, date: Date | string): DailyRunConfig {
-  // The whitelist intentionally contains only gameplay-supported modifiers. Keeping the vote
-  // argument in the API makes the selection layer ready for additional approved variants.
-  void votes
   const tomorrow = addUtcDays(normalizeDailyDate(date), 1)
-  const modifiers = { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' } as const
+  const modifiers = {
+    curse: 'cats',
+    trap: 'drama',
+    blessing: 'wholesome',
+    mutation: 'alien',
+    activeTheme: calculateActiveTheme(votes, date),
+  } as const
   return { ...modifiers, date: tomorrow, seed: getDailySeed(tomorrow, modifiers) }
 }
 
-export function getTodayRunConfig(date: Date | string = new Date()): DailyRunConfig {
+export function getTodayRunConfig(
+  date: Date | string = new Date(),
+  activeTheme: ActiveTheme = DEFAULT_ACTIVE_THEME,
+): DailyRunConfig {
   const day = normalizeDailyDate(date)
-  const modifiers = { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' } as const
+  const modifiers = { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien', activeTheme } as const
   return { ...modifiers, date: day, seed: getDailySeed(day, modifiers) }
 }

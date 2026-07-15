@@ -27,6 +27,35 @@ body { background: #070718; }
 
 button { font: inherit; }
 
+.platform-gate {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 11px;
+  padding: 28px;
+  color: #edfaff;
+  background: radial-gradient(circle at 50% 42%, rgba(46, 91, 134, .24), transparent 38%), #050716;
+  text-align: center;
+}
+
+.platform-gate strong { max-width: 560px; font-size: clamp(22px, 4vw, 48px); letter-spacing: -.025em; }
+.platform-gate small { color: rgba(204, 218, 236, .62); font-size: 8px; letter-spacing: .12em; text-transform: uppercase; }
+
+.platform-status {
+  position: absolute;
+  z-index: 3;
+  top: clamp(84px, 12vh, 108px);
+  right: clamp(24px, 5vw, 76px);
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 182, 99, .24);
+  color: rgba(255, 218, 169, .76);
+  background: rgba(18, 13, 29, .76);
+  font-size: 6px;
+  font-weight: 900;
+  letter-spacing: .14em;
+}
+
 .game-shell {
   position: relative;
   width: 100%;
@@ -1407,6 +1436,17 @@ button { font: inherit; }
 
 @media (max-width: 760px) {
   .game-shell { min-height: 0; }
+  .platform-status {
+    top: 56px;
+    right: 16px;
+    left: 16px;
+    max-width: none;
+    padding: 4px 6px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-align: center;
+    text-overflow: ellipsis;
+  }
   .hud-top { padding: 18px; }
   .brand-mark { width: 36px; height: 36px; }
   .run-community-callout { top: calc(100% + 6px); max-width: 196px; padding: 5px 0 4px 9px; }

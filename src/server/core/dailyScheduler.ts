@@ -57,6 +57,23 @@ export function selectWinningTheme(
   return { winningTheme, tieBreakApplied: true, finalists }
 }
 
+/** Shared final selection used by both the preview route and the rollover write. */
+export function selectDailyWinner(
+  voteTally: Record<ThemeKey, number>,
+  recentWinners: readonly string[],
+  seed: string,
+): WinnerSelection {
+  const totalVotes = THEME_KEYS.reduce((sum, key) => sum + (voteTally[key] ?? 0), 0)
+  if (totalVotes > 0) return selectWinningTheme(voteTally, recentWinners, seed)
+  return {
+    winningTheme: THEME_KEYS.includes(recentWinners[0] as ThemeKey)
+      ? recentWinners[0] as ThemeKey
+      : DEFAULT_THEME,
+    tieBreakApplied: false,
+    finalists: [],
+  }
+}
+
 export async function getRecentWinners(
   redis: Pick<VoteRedisLike, 'get'>,
   beforeDay: string,
@@ -162,17 +179,11 @@ export async function runDailyRollover(
       const voters = await redis.hGetAll(votersKey)
       const recentWinners = await getRecentWinners(redis, dayToArchive)
 
-      const totalVotes = THEME_KEYS.reduce((sum, key) => sum + (voteTally[key] ?? 0), 0)
-      const selection: WinnerSelection =
-        totalVotes === 0
-          ? {
-              winningTheme: THEME_KEYS.includes(recentWinners[0] as ThemeKey)
-                ? (recentWinners[0] as ThemeKey)
-                : DEFAULT_THEME,
-              tieBreakApplied: false,
-              finalists: [],
-            }
-          : selectWinningTheme(voteTally, recentWinners, `${watchedConfig.postId}${dayToArchive}`)
+      const selection = selectDailyWinner(
+        voteTally,
+        recentWinners,
+        `${watchedConfig.postId}${dayToArchive}`,
+      )
       const archived: StoredDailyRunConfig = {
         ...watchedConfig,
         voteTally,
@@ -191,7 +202,7 @@ export async function runDailyRollover(
 
       try {
         const replies = await transaction.exec()
-        if (replies === null) continue // Watch conflict, retry
+        if (replies === null || replies.length === 0) continue // Watch conflict, retry
         succeeded = true
         lastArchived = archived
         currentConfig = nextConfig

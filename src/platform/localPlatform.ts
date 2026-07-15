@@ -1,7 +1,6 @@
 import {
   calculateTomorrowConfig,
   countCommandVotes,
-  getTodayRunConfig,
   normalizeDailyDate,
   parseCommunityCommands,
 } from '../domain/dailyRun'
@@ -45,6 +44,12 @@ function defaultStorage(): ProfileStorage {
   return new MemoryStorage()
 }
 
+function previousUtcDay(day: string): string {
+  const value = new Date(`${day}T00:00:00.000Z`)
+  value.setUTCDate(value.getUTCDate() - 1)
+  return value.toISOString().slice(0, 10)
+}
+
 function readJson<T>(storage: ProfileStorage, key: string, fallback: T): T {
   try {
     const value = storage.getItem(key)
@@ -75,7 +80,13 @@ export function createLocalPlatform(options: LocalPlatformOptions = {}): ThreadR
     async saveVoteSnapshot(snapshot) {
       storage.setItem(`${VOTE_KEY_PREFIX}${normalizeDailyDate(snapshot.date)}`, JSON.stringify(snapshot))
     },
-    async getTodayRunConfig(date) { return getTodayRunConfig(date ?? now()) },
+    async getTodayRunConfig(date) {
+      const day = normalizeDailyDate(date ?? now())
+      const sourceDate = previousUtcDay(day)
+      const comments = await getComments(sourceDate)
+      const votes = countCommandVotes(parseCommunityCommands(comments))
+      return calculateTomorrowConfig(votes, sourceDate)
+    },
     async getCommunityResults(date) {
       const sourceDate = normalizeDailyDate(date ?? now())
       const comments = await getComments(sourceDate)
@@ -107,5 +118,3 @@ export function createLocalPlatform(options: LocalPlatformOptions = {}): ThreadR
     },
   }
 }
-
-export const localPlatform = createLocalPlatform()

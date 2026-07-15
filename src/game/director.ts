@@ -1,3 +1,5 @@
+import type { ActiveTheme } from '../domain/dailyRun'
+
 /**
  * Deterministic, renderer-agnostic obstacle planning for ThreadRunner.
  *
@@ -170,6 +172,8 @@ export interface DirectorOptions {
   recoveryEvery?: number
   /** Base speed used only to convert warning seconds to run distance. */
   nominalSpeed?: number
+  /** Community winner biases an existing hazard family without changing fairness rules. */
+  activeTheme?: ActiveTheme
 }
 
 export interface DirectorConfig {
@@ -177,6 +181,7 @@ export interface DirectorConfig {
   openingBeats: number
   recoveryEvery: number
   nominalSpeed: number
+  activeTheme: ActiveTheme
 }
 
 export interface DirectorState {
@@ -280,11 +285,26 @@ const HAZARD_META: Record<HazardKind, HazardMeta> = {
   },
 }
 
+function hazardThemeFor(activeTheme: ActiveTheme): HazardTheme | null {
+  if (activeTheme === 'curse_cats') return 'cats'
+  if (activeTheme === 'trap_drama') return 'drama'
+  if (activeTheme === 'mutate_alien') return 'alien'
+  return null
+}
+
+function hazardBagFor(activeTheme: ActiveTheme): HazardKind[] {
+  const biasedTheme = hazardThemeFor(activeTheme)
+  if (!biasedTheme) return [...HAZARD_KINDS]
+  const matching = HAZARD_KINDS.filter((kind) => HAZARD_META[kind].theme === biasedTheme)
+  return [...HAZARD_KINDS, ...matching, ...matching]
+}
+
 const DEFAULT_CONFIG: DirectorConfig = {
   safeOpeningDistance: 38,
   openingBeats: 3,
   recoveryEvery: 5,
   nominalSpeed: 12.8,
+  activeTheme: 'curse_cats',
 }
 
 /**
@@ -392,6 +412,7 @@ function resolveConfig(options: DirectorOptions = {}): DirectorConfig {
     openingBeats: Math.max(1, Math.floor(options.openingBeats ?? DEFAULT_CONFIG.openingBeats)),
     recoveryEvery: Math.max(3, Math.floor(options.recoveryEvery ?? DEFAULT_CONFIG.recoveryEvery)),
     nominalSpeed: Math.max(8, options.nominalSpeed ?? DEFAULT_CONFIG.nominalSpeed),
+    activeTheme: options.activeTheme ?? 'curse_cats',
   }
 }
 
@@ -596,7 +617,7 @@ export function createDirectorState(
   const config = resolveConfig(options)
   const seedText = String(seed)
   const cursor: RandomCursor = { state: hashSeed(seedText) }
-  const kindBag = shuffle(cursor, HAZARD_KINDS)
+  const kindBag = shuffle(cursor, hazardBagFor(config.activeTheme))
   return {
     seed: seedText,
     rngState: cursor.state,
@@ -624,7 +645,7 @@ export function nextDirectorBeat(state: DirectorState): DirectorAdvance {
 
   const consumeKind = (): HazardKind => {
     if (kindBagCursor >= kindBag.length) {
-      kindBag = shuffle(cursor, HAZARD_KINDS)
+      kindBag = shuffle(cursor, hazardBagFor(state.config.activeTheme))
       if (lastKind !== null && kindBag[0] === lastKind && kindBag.length > 1) {
         const first = kindBag[0] as HazardKind
         kindBag[0] = kindBag[1] as HazardKind

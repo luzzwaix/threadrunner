@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { MOCK_COMMUNITY_COMMENTS } from '../src/data/mockCommunity'
 import {
+  ACTIVE_THEME_KEYS,
   calculateTomorrowConfig,
   countCommandVotes,
   getDailySeed,
@@ -16,6 +17,7 @@ import {
   saveProfile,
 } from '../src/domain/profile'
 import { runDirectorSelfTest } from '../src/game/director.selftest'
+import { generateDirectorPlan, validateDirectorPlan, type HazardKind } from '../src/game/director'
 import {
   gravityFieldAffectsPlayer,
   hazardDepthTolerance,
@@ -35,6 +37,8 @@ import {
 import { runDeathEchoSelfTest } from '../src/memory/deathEcho'
 import { runThreadCatRigSelfTest } from '../src/character/rig.selftest'
 import { advanceRunProgress } from '../src/game/runProgress'
+import { initialPickupKind, recycledPickupKind } from '../src/game/themeInfluence'
+import { selectRuntimePlatformMode } from '../src/platform/runtimePlatform'
 
 function testDirector() {
   const result = runDirectorSelfTest()
@@ -115,6 +119,61 @@ function testCommunityDomain() {
   return `${votes.total} valid commands / ${votes.uniqueVoters} voices`
 }
 
+function testActiveThemeInfluence() {
+  const families: Record<Exclude<(typeof ACTIVE_THEME_KEYS)[number], 'bless_wholesome'>, ReadonlySet<HazardKind>> = {
+    curse_cats: new Set(['yarn_ball', 'cat_pounce', 'laser_sweep']),
+    trap_drama: new Set(['reply_wall', 'argument_burst', 'thread_split']),
+    mutate_alien: new Set(['watching_eye', 'gravity_distortion', 'orbiting_shards']),
+  }
+  const seed = 'theme-influence-regression'
+  const serializedPlans = new Set<string>()
+
+  for (const [activeTheme, family] of Object.entries(families) as Array<[
+    keyof typeof families,
+    ReadonlySet<HazardKind>,
+  ]>) {
+    const first = generateDirectorPlan(seed, 180, { activeTheme })
+    const second = generateDirectorPlan(seed, 180, { activeTheme })
+    assert.deepEqual(first, second, `${activeTheme} plan must be deterministic`)
+    assert.deepEqual(validateDirectorPlan(first), [], `${activeTheme} plan must preserve fairness`)
+    serializedPlans.add(JSON.stringify(first))
+
+    const primaryKinds = first.slice(5).flatMap((beat) => beat.hazards[0]?.kind ?? [])
+    const matching = primaryKinds.filter((kind) => family.has(kind)).length
+    const nonMatchingFamilies = ACTIVE_THEME_KEYS
+      .filter((theme): theme is keyof typeof families => theme !== 'bless_wholesome' && theme !== activeTheme)
+      .map((theme) => primaryKinds.filter((kind) => families[theme].has(kind)).length)
+    assert.ok(
+      nonMatchingFamilies.every((count) => matching > count),
+      `${activeTheme} must visibly bias its primary hazard family`,
+    )
+  }
+
+  assert.equal(serializedPlans.size, 3, 'different active hazard themes must change deterministic run output')
+  const catConfig = getTodayRunConfig('2026-07-12', 'curse_cats')
+  const wholesomeConfig = getTodayRunConfig('2026-07-12', 'bless_wholesome')
+  assert.notEqual(catConfig.seed, wholesomeConfig.seed, 'blessing winner must participate in the Daily seed')
+  const defaultOpeningShields = Array.from({ length: 18 }, (_, id) => initialPickupKind('curse_cats', id))
+    .filter((kind) => kind === 'thread_shield').length
+  const wholesomeOpeningShields = Array.from({ length: 18 }, (_, id) => initialPickupKind('bless_wholesome', id))
+    .filter((kind) => kind === 'thread_shield').length
+  assert.equal(defaultOpeningShields, 1)
+  assert.equal(wholesomeOpeningShields, 3)
+  assert.equal(recycledPickupKind('curse_cats', 3), 'echo')
+  assert.equal(recycledPickupKind('bless_wholesome', 3), 'thread_shield')
+  return '3 deterministic hazard biases / fairness retained / Wholesome adds shield support'
+}
+
+function testRuntimePlatformSelection() {
+  assert.equal(selectRuntimePlatformMode('localhost', true), 'local')
+  assert.equal(selectRuntimePlatformMode('127.0.0.1', true), 'local')
+  assert.equal(selectRuntimePlatformMode('::1', true), 'local')
+  assert.equal(selectRuntimePlatformMode('localhost', false), 'api', 'production localhost must not use mocks')
+  assert.equal(selectRuntimePlatformMode('threadrunner.reddit.com', true), 'api', 'non-loopback dev host must use API')
+  assert.equal(selectRuntimePlatformMode('localhost', true, true), 'api', 'forced API QA must not use mocks')
+  return 'loopback development only / deployed and forced modes use API'
+}
+
 function testProfileDomain() {
   const config = getTodayRunConfig('2026-07-12')
   const profile = createDefaultProfile(new Date('2026-07-12T10:00:00.000Z'))
@@ -172,6 +231,7 @@ function testProfileDomain() {
     }],
   }, { now: new Date('2026-07-12T10:00:00.000Z') })
   assert.equal(migrated.runHistory[0]?.config.blessing, 'wholesome')
+  assert.equal(migrated.runHistory[0]?.config.activeTheme, 'curse_cats')
   assert.equal(migrated.runHistory[0]?.config.seed, 'legacy-seed')
   assert.equal(migrated.runHistory[0]?.mutationAffected, null)
   assert.equal(migrated.runHistory[0]?.outcome, 'death', 'legacy run memories must migrate as deaths')
@@ -284,9 +344,11 @@ async function testPlatformFallback() {
     now: () => new Date('2026-07-12T10:00:00.000Z'),
   })
   const results = await platform.getCommunityResults('2026-07-11')
+  const today = await platform.getTodayRunConfig('2026-07-12')
   assert.equal(results.votes.total, 12)
   assert.equal(results.winners.blessing, 'wholesome')
   assert.equal(results.tomorrow.date, '2026-07-12')
+  assert.deepEqual(today, results.tomorrow, 'local Today config must reflect the same previous-day mock vote result')
   const snapshot = await platform.getVoteSnapshot('2026-07-11')
   assert.equal(snapshot?.votes.uniqueVoters, 8)
   return 'mock comments / vote snapshot / tomorrow config'
@@ -356,6 +418,8 @@ const results = [
   ['director', testDirector()],
   ['collision', testCollisionFairness()],
   ['community', testCommunityDomain()],
+  ['active theme', testActiveThemeInfluence()],
+  ['runtime platform', testRuntimePlatformSelection()],
   ['profile', testProfileDomain()],
   ['victory freeze', testVictorySimulationFreeze()],
   ['successful run', testSuccessfulRunPersistence()],

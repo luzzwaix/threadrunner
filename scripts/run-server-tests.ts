@@ -13,6 +13,7 @@ import {
 } from '../src/server/core/dailyScheduler'
 import {
   getCurrentDailyRunConfig,
+  clampLeaderboardLimit,
   getVoteTallies,
   recordVote,
   setCurrentDailyRunConfig,
@@ -26,7 +27,9 @@ import {
   type StoredDailyRunConfig,
 } from '../src/server/core/voteStore'
 import { validateRunSubmission } from '../src/server/core/runValidation'
+import { createThreadRunnerApp, type RequestIdentity } from '../src/server/app'
 import { createDefaultProfile } from '../src/domain/profile'
+import { getTodayRunConfig, type DailyRunConfig } from '../src/domain/dailyRun'
 import { createMemoryRedis } from '../src/server/testing/memoryRedis'
 
 async function testRedisRoundtrip(): Promise<string> {
@@ -379,12 +382,23 @@ async function testProfileOwnership(): Promise<string> {
   const reloadedA = await loadOwnedProfile(redis, 't2_userA')
   assert.equal(reloadedA.bestScore, 42, 'user A profile persists under their own key')
 
+  await redis.set(voteKeys.profile('t2_legacy'), JSON.stringify({
+    bestScore: 77,
+    mutations: [],
+    runHistory: [],
+  }))
+  const migratedOnRead = await loadOwnedProfile(redis, 't2_legacy')
+  assert.equal(migratedOnRead.bestScore, 77)
+  assert.equal(migratedOnRead.version, 1)
+  assert.deepEqual(migratedOnRead.audio, createDefaultProfile().audio)
+  assert.equal(migratedOnRead.totalRuns, 0)
+
   // Malformed/partial input is migrated into a valid shape, not stored raw.
   const migrated = await saveOwnedProfile(redis, 't2_userC', { bestScore: -5, totalRuns: 'nope' })
   assert.equal(migrated.bestScore, 0, 'negative bestScore in raw input is normalized by migrateProfile')
   assert.equal(migrated.totalRuns, 0, 'non-numeric totalRuns in raw input is normalized by migrateProfile')
 
-  return 'profiles isolated per authenticated userId; default profile when unset; malformed input normalized'
+  return 'profiles isolated per authenticated userId; default and legacy profiles migrated; malformed input normalized'
 }
 
 function testRunValidation(): string {
@@ -393,37 +407,49 @@ function testRunValidation(): string {
     score: 1000,
     echo: 50,
     date: '2026-07-14',
-    displayName: 'Runner',
+    displayName: 'Spoofed Runner',
   }
 
-  const ok = validateRunSubmission(validBody, 't2_userA')
+  const fixedNow = () => new Date('2026-07-14T12:34:56.000Z')
+  const ok = validateRunSubmission(validBody, 't2_userA', 'AuthenticatedAlice', fixedNow)
   assert.equal(ok.ok, true)
   if (ok.ok) {
     assert.equal(ok.value.userId, 't2_userA')
     assert.equal(ok.value.id, 'run-1')
+    assert.equal(ok.value.displayName, 'AuthenticatedAlice')
+    assert.equal(ok.value.createdAt, fixedNow().toISOString())
   }
 
   // Identity spoofing: whatever userId the client sends in the body is
   // ignored entirely; the authenticated id always wins.
-  const spoofed = validateRunSubmission({ ...validBody, userId: 't2_attacker' }, 't2_userA')
+  const spoofed = validateRunSubmission(
+    { ...validBody, userId: 't2_attacker', displayName: 'Attacker' },
+    't2_userA',
+    'AuthenticatedAlice',
+    fixedNow,
+  )
   assert.equal(spoofed.ok, true)
-  if (spoofed.ok) assert.equal(spoofed.value.userId, 't2_userA')
+  if (spoofed.ok) {
+    assert.equal(spoofed.value.userId, 't2_userA')
+    assert.equal(spoofed.value.displayName, 'AuthenticatedAlice')
+  }
 
-  assert.equal(validateRunSubmission({ ...validBody, score: -5 }, 't2_userA').ok, false, 'negative score')
-  assert.equal(validateRunSubmission({ ...validBody, score: 50_000_000 }, 't2_userA').ok, false, 'huge score')
-  assert.equal(validateRunSubmission({ ...validBody, score: Number.NaN }, 't2_userA').ok, false, 'NaN score')
+  const validate = (body: unknown) => validateRunSubmission(body, 't2_userA', 'AuthenticatedAlice', fixedNow)
+  assert.equal(validate({ ...validBody, score: -5 }).ok, false, 'negative score')
+  assert.equal(validate({ ...validBody, score: 50_000_000 }).ok, false, 'huge score')
+  assert.equal(validate({ ...validBody, score: Number.NaN }).ok, false, 'NaN score')
   assert.equal(
-    validateRunSubmission({ ...validBody, echo: Number.POSITIVE_INFINITY }, 't2_userA').ok,
+    validate({ ...validBody, echo: Number.POSITIVE_INFINITY }).ok,
     false,
     'Infinity echo',
   )
-  assert.equal(validateRunSubmission({ ...validBody, runId: '' }, 't2_userA').ok, false, 'empty runId')
-  assert.equal(validateRunSubmission({ ...validBody, date: '2026-13-40' }, 't2_userA').ok, false, 'invalid date')
-  assert.equal(validateRunSubmission({ ...validBody, score: 1.5 }, 't2_userA').ok, false, 'non-integer score')
+  assert.equal(validate({ ...validBody, runId: '' }).ok, false, 'empty runId')
+  assert.equal(validate({ ...validBody, date: '2026-13-40' }).ok, false, 'invalid date')
+  assert.equal(validate({ ...validBody, score: 1.5 }).ok, false, 'non-integer score')
 
   return (
-    'valid payload accepted with authenticated userId enforced regardless of ' +
-    'spoofed body userId; negative/huge/NaN/Infinity/non-integer score, empty runId, ' +
+    'valid payload accepted with authenticated userId, username and timestamp enforced regardless of ' +
+    'spoofed body identity; negative/huge/NaN/Infinity/non-integer score, empty runId, ' +
     'invalid date all rejected'
   )
 }
@@ -455,10 +481,305 @@ async function testRunIdempotency(): Promise<string> {
   const distinct = await submitRunAtomically(redis, { ...entry, id: 'run-distinct-2', score: 10 })
   assert.equal(distinct.status, 'submitted')
 
+  // Run ids are client-generated and only idempotent within one authenticated
+  // account. Another Reddit user may legitimately generate the same id.
+  const otherUser = await submitRunAtomically(redis, {
+    ...entry,
+    userId: 't2_userB',
+    displayName: 'OtherRunner',
+  })
+  assert.equal(otherUser.status, 'submitted')
+  const sharedIdRows = (await getLeaderboard(redis, 100)).filter((row) => row.id === entry.id)
+  assert.equal(sharedIdRows.length, 2)
+  assert.deepEqual(new Set(sharedIdRows.map((row) => row.userId)), new Set(['t2_userA', 't2_userB']))
+
   return (
     'two concurrent submissions with the same runId: exactly one submitted, ' +
-    'one duplicate, exactly one leaderboard record; distinct runIds unaffected'
+    'one duplicate, exactly one same-user leaderboard record; distinct runIds and other users unaffected'
   )
+}
+
+async function responseJson<T>(response: Response): Promise<T> {
+  return await response.json() as T
+}
+
+async function testApiRoutes(): Promise<string> {
+  const redis = createMemoryRedis()
+  const fixedNow = () => new Date('2026-07-14T12:34:56.000Z')
+  let identity: RequestIdentity = { userId: 't2_userA', username: 'AuthenticatedAlice' }
+  const app = createThreadRunnerApp({ redis, getIdentity: () => identity, now: fixedNow })
+
+  const current = createOpenDailyRunConfig('2026-07-14', 't3_current', 'trap_drama')
+  await setCurrentDailyRunConfig(redis, current)
+  await recordVote(redis, {
+    eligible: true,
+    themeKey: 'trap_drama',
+    authorId: 't2_voter',
+    authorName: 'voter',
+    commentId: 't1_vote',
+    postId: current.postId,
+    utcDay: current.date,
+  })
+
+  const archived: StoredDailyRunConfig = {
+    ...createOpenDailyRunConfig('2026-07-13', 't3_history', 'curse_cats'),
+    voteTally: {
+      curse_cats: 1,
+      trap_drama: 2,
+      bless_wholesome: 3,
+      mutate_alien: 4,
+    },
+    uniqueVoters: 7,
+    winningTheme: 'mutate_alien',
+    lockedAt: '2026-07-14T00:00:00.000Z',
+  }
+  await redis.set(voteKeys.history(archived.date), JSON.stringify(archived))
+
+  const meResponse = await app.request('/api/me')
+  assert.equal(meResponse.status, 200)
+  assert.deepEqual(await responseJson(meResponse), {
+    id: 't2_userA',
+    displayName: 'AuthenticatedAlice',
+  })
+
+  const dailyResponse = await app.request('/api/daily-run')
+  assert.equal(dailyResponse.status, 200)
+  const daily = await responseJson<DailyRunConfig>(dailyResponse)
+  assert.equal(daily.date, '2026-07-14')
+  assert.equal(daily.activeTheme, 'trap_drama')
+  assert.deepEqual(daily, getTodayRunConfig('2026-07-14', 'trap_drama'))
+  assert.notEqual(
+    daily.seed,
+    getTodayRunConfig('2026-07-14', 'curse_cats').seed,
+    'activeTheme must participate in the public deterministic seed',
+  )
+
+  const historicalDaily = await responseJson<DailyRunConfig>(
+    await app.request('/api/daily-run?date=2026-07-13'),
+  )
+  assert.equal(historicalDaily.activeTheme, 'curse_cats')
+
+  const currentResults = await responseJson<{
+    sourceDate: string
+    votes: { trap: { drama: number }; total: number; uniqueVoters: number }
+    tomorrow: DailyRunConfig
+  }>(await app.request('/api/community-results?date=2026-07-14'))
+  assert.equal(currentResults.sourceDate, '2026-07-14')
+  assert.equal(currentResults.votes.trap.drama, 1)
+  assert.equal(currentResults.votes.total, 1)
+  assert.equal(currentResults.votes.uniqueVoters, 1)
+  assert.equal(currentResults.tomorrow.date, '2026-07-15')
+
+  const historyResults = await responseJson<{
+    sourceDate: string
+    votes: { mutate: { alien: number }; total: number; uniqueVoters: number }
+    tomorrow: DailyRunConfig
+  }>(await app.request('/api/community-results?date=2026-07-13'))
+  assert.equal(historyResults.sourceDate, '2026-07-13')
+  assert.equal(historyResults.votes.mutate.alien, 4)
+  assert.equal(historyResults.votes.total, 10)
+  assert.equal(historyResults.votes.uniqueVoters, 7)
+  assert.equal(historyResults.tomorrow.date, '2026-07-14')
+  assert.equal(historyResults.tomorrow.activeTheme, 'mutate_alien')
+  assert.equal((await app.request('/api/daily-run?date=not-a-day')).status, 400)
+
+  const defaultProfile = await responseJson<ReturnType<typeof createDefaultProfile>>(
+    await app.request('/api/profile'),
+  )
+  assert.equal(defaultProfile.totalRuns, 0)
+  const profileToSave = { ...defaultProfile, totalRuns: 4, bestScore: 321 }
+  const savedProfileResponse = await app.request('/api/profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profileToSave),
+  })
+  assert.equal(savedProfileResponse.status, 200)
+  const reloadedProfile = await responseJson<typeof profileToSave>(await app.request('/api/profile'))
+  assert.equal(reloadedProfile.totalRuns, 4)
+  assert.equal(reloadedProfile.bestScore, 321)
+
+  const runBody = {
+    runId: 'shared-client-run-id',
+    userId: 't2_spoofed',
+    displayName: 'Spoofed Name',
+    score: 999,
+    echo: 12,
+    date: '2026-07-14',
+  }
+  const submitRunRequest = () => app.request('/api/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(runBody),
+  })
+  const sameUserRace = await Promise.all([submitRunRequest(), submitRunRequest()])
+  assert.deepEqual(sameUserRace.map((response) => response.status).sort(), [200, 409])
+  const submittedRun = sameUserRace.find((response) => response.status === 200)
+  assert.ok(submittedRun)
+  const firstLeaderboard = (await responseJson<{ leaderboard: Array<{ userId: string; displayName: string }> }>(submittedRun)).leaderboard
+  assert.equal(firstLeaderboard[0].userId, 't2_userA')
+  assert.equal(firstLeaderboard[0].displayName, 'AuthenticatedAlice')
+
+  identity = { userId: 't2_userB', username: 'AuthenticatedBob' }
+  const otherUserRun = await app.request('/api/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(runBody),
+  })
+  assert.equal(otherUserRun.status, 200)
+  const sharedRows = (await responseJson<Array<{ id: string; userId: string; displayName: string }>>(
+    await app.request('/api/leaderboard?limit=9999'),
+  )).filter((row) => row.id === runBody.runId)
+  assert.equal(sharedRows.length, 2)
+  assert.deepEqual(new Set(sharedRows.map((row) => row.displayName)), new Set(['AuthenticatedAlice', 'AuthenticatedBob']))
+  assert.equal(clampLeaderboardLimit(9999), 100)
+  assert.equal(clampLeaderboardLimit(-1), 20)
+
+  await redis.set(voteKeys.leaderboard, JSON.stringify(
+    Array.from({ length: 105 }, (_, index) => ({
+      id: `public-${index}`,
+      userId: `t2_public${index}`,
+      displayName: `Runner ${index}`,
+      score: 105 - index,
+      echo: index,
+      date: '2026-07-14',
+      createdAt: fixedNow().toISOString(),
+    })),
+  ))
+  const clampedPublicBoard = await responseJson<unknown[]>(
+    await app.request('/api/leaderboard?limit=9999'),
+  )
+  assert.equal(clampedPublicBoard.length, 100)
+
+  identity = {}
+  for (const protectedPath of ['/api/me', '/api/profile']) {
+    assert.equal((await app.request(protectedPath)).status, 401, `${protectedPath} must reject logged-out access`)
+  }
+  assert.equal((await app.request('/api/profile', { method: 'POST', body: '{}' })).status, 401)
+  assert.equal((await app.request('/api/run', { method: 'POST', body: '{}' })).status, 401)
+  assert.equal((await app.request('/api/daily-run')).status, 200)
+  assert.equal((await app.request('/api/community-results')).status, 200)
+  assert.equal((await app.request('/api/leaderboard')).status, 200)
+
+  return 'injectable Hono routes verify auth, profile, daily/history reads, server-bound runs, scoped idempotency and public clamped leaderboard'
+}
+
+async function testInternalRoutesRemainConnected(): Promise<string> {
+  const redis = createMemoryRedis()
+  let currentTime = new Date('2026-07-13T12:00:00.000Z')
+  const app = createThreadRunnerApp({
+    redis,
+    getIdentity: () => ({}),
+    now: () => currentTime,
+  })
+
+  const health = await responseJson<{ showToast: { appearance: string } }>(
+    await app.request('/internal/menu/redis-check', { method: 'POST' }),
+  )
+  assert.equal(health.showToast.appearance, 'success')
+
+  const initialized = await responseJson<{ showToast: { appearance: string } }>(
+    await app.request('/internal/menu/initialize-voting-post', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ postId: 't3_daily1' }),
+    }),
+  )
+  assert.equal(initialized.showToast.appearance, 'success')
+
+  const triggered = await responseJson<{ status: string }>(
+    await app.request('/internal/triggers/on-comment-create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(makeEvent({})),
+    }),
+  )
+  assert.equal(triggered.status, 'recorded')
+
+  currentTime = new Date('2026-07-14T00:00:00.000Z')
+  const rollover = await responseJson<{ status: string }>(
+    await app.request('/internal/scheduler/daily-rollover', { method: 'POST' }),
+  )
+  assert.equal(rollover.status, 'rolled-over')
+
+  return 'menu health/init, CommentCreate trigger and scheduler remain wired through the extracted Hono app'
+}
+
+async function testApiThreadRunnerPlatformContract(): Promise<string> {
+  const { ApiThreadRunnerPlatform } = await import('../src/platform/apiPlatform')
+  const platform = new ApiThreadRunnerPlatform('/api')
+  const profile = createDefaultProfile(new Date('2026-07-14T12:00:00.000Z'))
+  const daily = getTodayRunConfig('2026-07-14', 'mutate_alien')
+  const calls: Array<{ url: string; method: string; body: unknown }> = []
+  const originalFetch = globalThis.fetch
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as unknown : null
+      calls.push({ url, method, body })
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      })
+
+      if (url === '/api/me') return json({ id: 't2_userA', displayName: 'AuthenticatedAlice' })
+      if (url === '/api/daily-run?date=2026-07-14') return json(daily)
+      if (url === '/api/community-results?date=2026-07-13') return json({
+        sourceDate: '2026-07-13',
+        votes: {
+          curse: { cats: 0 },
+          trap: { drama: 0 },
+          bless: { wholesome: 0 },
+          mutate: { alien: 0 },
+          total: 0,
+          uniqueVoters: 0,
+        },
+        winners: { curse: 'cats', trap: 'drama', blessing: 'wholesome', mutation: 'alien' },
+        tomorrow: daily,
+      })
+      if (url === '/api/profile' && method === 'GET') return json(profile)
+      if (url === '/api/profile' && method === 'POST') return json(profile)
+      if (url === '/api/leaderboard?limit=7') return json([])
+      if (url === '/api/run' && method === 'POST') return json({ error: 'Run already submitted' }, 409)
+      return json({ error: 'Unexpected test endpoint' }, 404)
+    }) as typeof fetch
+
+    assert.deepEqual(await platform.getCurrentUser(), { id: 't2_userA', displayName: 'AuthenticatedAlice' })
+    assert.deepEqual(await platform.getTodayRunConfig('2026-07-14'), daily)
+    assert.equal((await platform.getCommunityResults('2026-07-13')).tomorrow.activeTheme, 'mutate_alien')
+    assert.deepEqual(await platform.loadProfile(), profile)
+    await platform.saveProfile(profile)
+    assert.deepEqual(await platform.getLeaderboard(7), [])
+    await platform.submitScore({
+      id: 'run-contract-1',
+      userId: 't2_spoofed-client',
+      displayName: 'Spoofed Client Name',
+      score: 444,
+      echo: 9,
+      date: '2026-07-14',
+      createdAt: '2026-07-14T12:01:00.000Z',
+    })
+
+    const profilePost = calls.find((call) => call.url === '/api/profile' && call.method === 'POST')
+    assert.deepEqual(profilePost?.body, profile)
+    const runPost = calls.find((call) => call.url === '/api/run' && call.method === 'POST')
+    assert.deepEqual(runPost?.body, {
+      runId: 'run-contract-1',
+      score: 444,
+      echo: 9,
+      date: '2026-07-14',
+    })
+    assert.equal(
+      calls.some((call) => JSON.stringify(call.body).includes('t2_spoofed-client')),
+      false,
+      'API client must not send identity fields that the server owns',
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
+  return 'client URLs and payloads match API; identity omitted; duplicate 409 resolves idempotently'
 }
 
 async function testApiThreadRunnerPlatformErrorHandling(): Promise<string> {
@@ -525,9 +846,8 @@ async function testAuthenticatedUserIdAgainstRealDevvitContextProxy(): Promise<s
   )
 
   // Outside any runWithContext() call, the Proxy itself throws — this is why
-  // route-level Hono tests were not written for this pass: exercising the
-  // real Hono app would require this same AsyncLocalStorage wrapping around
-  // every request, which server/index.ts does not yet expose a seam for.
+  // production adapter reads it only inside a real Devvit request. Route
+  // tests use createThreadRunnerApp's injected identity seam instead.
   assert.throws(
     () => devvitContext.userId,
     /No context found/,
@@ -549,7 +869,10 @@ async function main() {
   results.push(['profile ownership', await testProfileOwnership()])
   results.push(['run submission validation', testRunValidation()])
   results.push(['run submission idempotency', await testRunIdempotency()])
+  results.push(['Hono API routes', await testApiRoutes()])
+  results.push(['internal Hono routes', await testInternalRoutesRemainConnected()])
   results.push(['auth against real Devvit context proxy', await testAuthenticatedUserIdAgainstRealDevvitContextProxy()])
+  results.push(['ApiThreadRunnerPlatform contract', await testApiThreadRunnerPlatformContract()])
   results.push(['ApiThreadRunnerPlatform error handling', await testApiThreadRunnerPlatformErrorHandling()])
 
   for (const [name, detail] of results) {

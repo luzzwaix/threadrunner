@@ -21,23 +21,25 @@ import {
   hazardLateralTolerance,
   laneFloatToX,
 } from './game/collision'
-import { getTodayRunConfig } from './domain/dailyRun'
+import type { ActiveTheme, DailyRunConfig } from './domain/dailyRun'
 import {
   MUTATION_CATALOG,
   getMutationById,
   type MutationId,
 } from './domain/mutations'
 import {
-  loadProfile,
+  createDefaultProfile,
   recordCompletedRun,
   recordSuccessfulRun,
-  saveProfile,
   type MutationChange,
+  type RunMemory,
   type ThreadRunnerProfileV1,
 } from './domain/profile'
 import { advanceRunProgress } from './game/runProgress'
-import { localPlatform } from './platform/localPlatform'
-import type { CommunityResults, PlatformUser } from './platform/types'
+import { initialPickupKind, recycledPickupKind } from './game/themeInfluence'
+import { ApiPlatformError } from './platform/apiPlatform'
+import { createRuntimePlatform, type RuntimePlatformMode } from './platform/runtimePlatform'
+import type { CommunityResults, LeaderboardEntry, PlatformUser, ThreadRunnerPlatform } from './platform/types'
 import { ThreadCat, type ThreadCatAwareness, type ThreadCatPresentation } from './character/ThreadCat'
 import { createRunPhasePlan, getRunPhaseSnapshot, type RunPhasePlan } from './experience/runPhases'
 import { PhaseEnvironment } from './experience/PhaseEnvironment'
@@ -245,6 +247,7 @@ type GameModel = {
   mutation: number
   mutationIds: MutationId[]
   mutationDepths: Partial<Record<MutationId, number>>
+  activeTheme: ActiveTheme
   deathCause: HazardKind | null
   deathTimer: number
   deathSequenceMs: number
@@ -303,8 +306,8 @@ function hydrateHazard(descriptor: HazardSpawnDescriptor, poolId: number, distan
   }
 }
 
-function createDirectorRuntime(seed: string) {
-  let director = createDirectorState(seed)
+function createDirectorRuntime(seed: string, activeTheme: ActiveTheme) {
+  let director = createDirectorState(seed, { activeTheme })
   const pendingHazards: HazardSpawnDescriptor[] = []
   const takeNext = () => {
     while (pendingHazards.length === 0) {
@@ -331,11 +334,11 @@ function takeNextHazard(model: GameModel) {
   return next
 }
 
-function makePickups(): Pickup[] {
+function makePickups(activeTheme: ActiveTheme): Pickup[] {
   const path = [1, 1, 2, 2, 1, 0, 0, 2, 2, 2, 1, 0, 1, 1, 2, 0, 1, 2]
   return path.map((lane, id) => ({
     id,
-    kind: id === 7 ? 'thread_shield' : 'echo',
+    kind: initialPickupKind(activeTheme, id),
     lane,
     z: -5.5 - id * 4.7,
     active: true,
@@ -343,14 +346,9 @@ function makePickups(): Pickup[] {
   }))
 }
 
-function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
-  let mutation = 0
-  try {
-    mutation = Number(localStorage.getItem('threadrunner_mutation') ?? 0)
-  } catch {
-    mutation = 0
-  }
-  const runtime = createDirectorRuntime(seed)
+function createModel(seed = DEFAULT_GAMEPLAY_SEED, activeTheme: ActiveTheme = 'curse_cats'): GameModel {
+  const mutation = 0
+  const runtime = createDirectorRuntime(seed, activeTheme)
   const phasePlan = createRunPhasePlan(seed)
   return {
     mode: 'running', seed, lane: 1, targetX: 0, playerX: 0, laneV: 0, jumpBuffer: 0, jumpY: 0, jumpV: 0,
@@ -358,12 +356,12 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
     comboPulse: 0, switchPulse: 0, switchDirection: 0, restartPulse: 0, distortion: 0,
     lean: 0, speed: 12.8, distance: 0, echo: 0, echoesCollected: 0, echoGain: 1,
     comboCount: 0, comboMultiplier: 1, comboTimer: 0, nearMisses: 0, shieldTimer: 0,
-    milestone: 0, milestonePulse: 0, nextMilestone: 100, mutation, mutationIds: [], mutationDepths: {}, deathCause: null, deathTimer: 0,
+    milestone: 0, milestonePulse: 0, nextMilestone: 100, mutation, mutationIds: [], mutationDepths: {}, activeTheme, deathCause: null, deathTimer: 0,
     deathSequenceMs: 0, deathEventKey: 0, deathMutationReady: false, mutationCuePlayed: false,
     deathPlayerLane: 1, deathPlayerX: 0, deathFocusX: 0, deathFocusTimer: 0,
     hitStop: 0, restartTimer: 0, flash: 0, shake: 0, pop: 0, echoPulse: 0, popSide: 0,
     director: runtime.director, pendingHazards: runtime.pendingHazards, hazards: runtime.hazards,
-    pickups: makePickups(), phasePlan, bossPlan: createWatchingThreadBossPlan(seed), bossState: createBossEncounterState(),
+    pickups: makePickups(activeTheme), phasePlan, bossPlan: createWatchingThreadBossPlan(seed), bossState: createBossEncounterState(),
     bossStarted: false, bossCueKey: null, bossProtectedWindowId: null, dailyComplete: false,
     runElapsedSeconds: 0, deathEchoRecorder: createDeathEchoRecorder(seed), deathEchoTrace: loadDeathEcho(),
     eventCounter: 0, events: [], qaIndex: 0, qaFrozen: false,
@@ -371,7 +369,7 @@ function createModel(seed = DEFAULT_GAMEPLAY_SEED): GameModel {
 }
 
 function restart(model: GameModel) {
-  const runtime = createDirectorRuntime(model.seed)
+  const runtime = createDirectorRuntime(model.seed, model.activeTheme)
   model.qaFrozen = false
   model.mode = 'running'
   model.lane = 1
@@ -423,7 +421,7 @@ function restart(model: GameModel) {
   model.director = runtime.director
   model.pendingHazards = runtime.pendingHazards
   model.hazards = runtime.hazards
-  model.pickups = makePickups()
+  model.pickups = makePickups(model.activeTheme)
   model.phasePlan = createRunPhasePlan(model.seed)
   model.bossPlan = createWatchingThreadBossPlan(model.seed)
   model.bossState = createBossEncounterState()
@@ -801,7 +799,7 @@ function updateModel(model: GameModel, rawDt: number) {
       const minZ = Math.min(...model.pickups.map((item) => item.z))
       pickup.z = minZ - 4.7
       pickup.lane = (pickup.lane + pickup.id + 1) % 3
-      pickup.kind = pickup.id % 17 === 7 ? 'thread_shield' : 'echo'
+      pickup.kind = recycledPickupKind(model.activeTheme, pickup.id)
       pickup.active = true
       pickup.collectTimer = 0
     }
@@ -2028,26 +2026,58 @@ function previousUtcDate(date: string) {
   return parsed.toISOString().slice(0, 10)
 }
 
-function App() {
+type PersistenceStatus = 'ready' | 'signed-out' | 'unavailable'
+type CommunityStatus = 'loading' | 'ready' | 'unavailable'
+
+interface LoadedThreadRunnerProps {
+  platform: ThreadRunnerPlatform
+  platformMode: RuntimePlatformMode
+  dailyConfig: DailyRunConfig
+  initialProfile: ThreadRunnerProfileV1
+  initialUser: PlatformUser | null
+  initialCommunityResults: CommunityResults | null
+  initialCommunityStatus: CommunityStatus
+  initialLeaderboard: LeaderboardEntry[]
+  initialPersistenceStatus: PersistenceStatus
+  initialPlatformNotice: string | null
+}
+
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof ApiPlatformError && error.status === 401
+}
+
+function LoadedThreadRunner({
+  platform,
+  platformMode,
+  dailyConfig,
+  initialProfile,
+  initialUser,
+  initialCommunityResults,
+  initialCommunityStatus,
+  initialLeaderboard,
+  initialPersistenceStatus,
+  initialPlatformNotice,
+}: LoadedThreadRunnerProps) {
   const boot = useMemo(() => {
-    const dailyConfig = getTodayRunConfig()
-    const profile = loadProfile()
-    const model = createModel(dailyConfig.seed)
-    model.mutationIds = profile.mutations.map((entry) => entry.id)
-    model.mutationDepths = Object.fromEntries(profile.mutations.map((entry) => [entry.id, entry.depth]))
+    const model = createModel(dailyConfig.seed, dailyConfig.activeTheme)
+    model.mutationIds = initialProfile.mutations.map((entry) => entry.id)
+    model.mutationDepths = Object.fromEntries(initialProfile.mutations.map((entry) => [entry.id, entry.depth]))
     model.mutation = model.mutationIds.length
-    return { dailyConfig, profile, model }
-  }, [])
+    return { profile: initialProfile, model }
+  }, [dailyConfig, initialProfile])
   const model = boot.model
-  const dailyConfig = boot.dailyConfig
   const [profile, setProfile] = useState(boot.profile)
   const profileRef = useRef(boot.profile)
   const [appView, setAppView] = useState<AppView>('today')
   const [revealedMutation, setRevealedMutation] = useState<MutationChange | null>(null)
   const [selectedMutationId, setSelectedMutationId] = useState<MutationId | null>(() => boot.profile.mutations[0]?.id ?? null)
-  const [communityResults, setCommunityResults] = useState<CommunityResults | null>(null)
-  const [platformUser, setPlatformUser] = useState<PlatformUser | null>(null)
-  const [communityStatus, setCommunityStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [communityResults] = useState<CommunityResults | null>(initialCommunityResults)
+  const [platformUser] = useState<PlatformUser | null>(initialUser)
+  const [communityStatus] = useState<CommunityStatus>(initialCommunityStatus)
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(initialLeaderboard)
+  const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatus>(initialPersistenceStatus)
+  const [platformNotice, setPlatformNotice] = useState<string | null>(initialPlatformNotice)
+  const profileSaveQueue = useRef<Promise<void>>(Promise.resolve())
   const [sceneReady, setSceneReady] = useState(false)
   const [muted, setMuted] = useState(() => threadRunnerAudio.getPreferences().muted)
   const communityReturnView = useRef<AppView>('today')
@@ -2077,24 +2107,37 @@ function App() {
     dailyComplete: model.dailyComplete,
   })
 
-  useEffect(() => {
-    let active = true
-    Promise.all([
-      localPlatform.getCurrentUser(),
-      localPlatform.getCommunityResults(previousUtcDate(dailyConfig.date)),
-    ]).then(([user, results]) => {
-      if (!active) return
-      setPlatformUser(user)
-      setCommunityResults(results)
-      setCommunityStatus('ready')
-    }).catch(() => {
-      if (active) {
-        setCommunityResults(null)
-        setCommunityStatus('unavailable')
-      }
-    })
-    return () => { active = false }
-  }, [dailyConfig.date])
+  const persistProfile = useCallback((nextProfile: ThreadRunnerProfileV1) => {
+    if (persistenceStatus !== 'ready') return
+    profileSaveQueue.current = profileSaveQueue.current
+      .then(() => platform.saveProfile(nextProfile))
+      .catch((error) => {
+        setPersistenceStatus(isUnauthorized(error) ? 'signed-out' : 'unavailable')
+      })
+  }, [persistenceStatus, platform])
+
+  const submitRunMemory = useCallback((memory: RunMemory) => {
+    if (persistenceStatus !== 'ready' || !platformUser) return
+    const entry: LeaderboardEntry = {
+      id: memory.id,
+      userId: platformUser.id,
+      displayName: platformUser.displayName,
+      score: memory.score,
+      echo: memory.echo,
+      date: memory.date,
+      createdAt: memory.completedAt,
+    }
+    void platform.submitScore(entry)
+      .then(() => {
+        void platform.getLeaderboard(10)
+          .then(setLeaderboard)
+          .catch(() => setPlatformNotice('LEADERBOARD UNAVAILABLE'))
+      })
+      .catch((error) => {
+        if (isUnauthorized(error)) setPersistenceStatus('signed-out')
+        setPlatformNotice(isUnauthorized(error) ? 'SIGN IN TO SUBMIT RUNS' : 'RUN SUBMISSION UNAVAILABLE')
+      })
+  }, [persistenceStatus, platform, platformUser])
 
   useEffect(() => {
     const removeGestureUnlock = threadRunnerAudio.installGestureUnlock(window)
@@ -2109,13 +2152,13 @@ function App() {
       const synchronizedProfile = { ...storedProfile, audio: { ...preferences }, updatedAt: new Date().toISOString() }
       profileRef.current = synchronizedProfile
       setProfile(synchronizedProfile)
-      saveProfile(synchronizedProfile)
+      persistProfile(synchronizedProfile)
     }
     return () => {
       removeGestureUnlock()
       threadRunnerAdaptiveMusic.stop()
     }
-  }, [])
+  }, [persistProfile])
   const touchStart = useRef<[number, number] | null>(null)
   const publish = useCallback(() => {
     setHud({
@@ -2201,8 +2244,9 @@ function App() {
     const currentProfile = profileRef.current
     const completedAt = new Date().toISOString()
     const score = Math.floor(model.distance) + model.echo * 10 + model.nearMisses * 25
+    const runId = `${dailyConfig.date}-${currentProfile.totalRuns + 1}-${deathEvent.id}`
     const result = recordCompletedRun(currentProfile, {
-      id: `${dailyConfig.date}-${currentProfile.totalRuns + 1}-${deathEvent.id}`,
+      id: runId,
       date: dailyConfig.date,
       score,
       echo: model.echoesCollected,
@@ -2213,7 +2257,9 @@ function App() {
     })
     profileRef.current = result.profile
     setProfile(result.profile)
-    saveProfile(result.profile)
+    persistProfile(result.profile)
+    const runMemory = result.profile.runHistory.find((run) => run.id === runId)
+    if (runMemory) submitRunMemory(runMemory)
     setRevealedMutation(result.mutationChanged)
     model.mutationIds = result.profile.mutations.map((entry) => entry.id)
     model.mutationDepths = Object.fromEntries(result.profile.mutations.map((entry) => [entry.id, entry.depth]))
@@ -2222,7 +2268,7 @@ function App() {
     if (result.mutationChanged) {
       setSelectedMutationId(result.mutationChanged.id)
     }
-  }, [dailyConfig, hud.deathSequenceMs, model])
+  }, [dailyConfig, hud.deathSequenceMs, model, persistProfile, submitRunMemory])
 
   useEffect(() => {
     if (!hud.dailyComplete) return
@@ -2247,11 +2293,12 @@ function App() {
       finalizedSuccessEvent.current = successEvent.id
       return
     }
-    if (!saveProfile(result.profile)) return
     finalizedSuccessEvent.current = successEvent.id
     profileRef.current = result.profile
     setProfile(result.profile)
-  }, [dailyConfig, hud.dailyComplete, model])
+    persistProfile(result.profile)
+    if (result.memory) submitRunMemory(result.memory)
+  }, [dailyConfig, hud.dailyComplete, model, persistProfile, submitRunMemory])
 
   useEffect(() => {
     if (hud.mode === 'dead' && model.deathMutationReady) setAppView('reveal')
@@ -2297,12 +2344,12 @@ function App() {
       const nextProfile = { ...profileRef.current, seenOnboarding: true, updatedAt: new Date().toISOString() }
       profileRef.current = nextProfile
       setProfile(nextProfile)
-      saveProfile(nextProfile)
+      persistProfile(nextProfile)
     }
     setRevealedMutation(null)
     setAppView('playing')
     publish()
-  }, [communityResults, communityStatus, model, playButtonCue, publish])
+  }, [communityResults, communityStatus, model, persistProfile, playButtonCue, publish])
 
   const openCommunity = useCallback((returnView: AppView) => {
     playButtonCue()
@@ -2330,7 +2377,7 @@ function App() {
     const synchronizedProfile = { ...profileRef.current, audio: { ...preferences }, updatedAt: new Date().toISOString() }
     profileRef.current = synchronizedProfile
     setProfile(synchronizedProfile)
-    saveProfile(synchronizedProfile)
+    persistProfile(synchronizedProfile)
     if (!nextMuted) {
       void threadRunnerAudio.unlock().then((ready) => {
         if (ready) {
@@ -2339,7 +2386,7 @@ function App() {
         }
       })
     }
-  }, [])
+  }, [persistProfile])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2491,6 +2538,13 @@ function App() {
           mutateAlien: communityResults.votes.mutate.alien,
         } : null,
       },
+      platform: {
+        mode: platformMode,
+        persistence: persistenceStatus,
+        user: platformUser?.displayName ?? null,
+        leaderboardEntries: leaderboard.length,
+        notice: platformNotice,
+      },
       audio: (() => {
         const adaptive = threadRunnerAdaptiveMusic.getSnapshot()
         return { muted, unlocked: threadRunnerAudio.unlocked, musicRequested: adaptive.requested, adaptive }
@@ -2519,7 +2573,7 @@ function App() {
       },
       controls: 'Left/Right or A/D switch lanes; Space/Up/W jumps; R/Enter restarts after death; F toggles fullscreen.',
     })
-  }, [appView, communityResults, communityStatus, dailyConfig, model, muted, profile, publish, revealedMutation])
+  }, [appView, communityResults, communityStatus, dailyConfig, leaderboard.length, model, muted, persistenceStatus, platformMode, platformNotice, platformUser, profile, publish, revealedMutation])
 
   const onTouchEnd = (event: React.TouchEvent) => {
     if (appView !== 'playing') {
@@ -2631,8 +2685,13 @@ function App() {
               <span className="brand-mark">TR</span>
               <div><div className="eyebrow">COMMUNITY-SHAPED DAILY RUNNER</div><div className="brand">THREADRUNNER</div></div>
             </div>
-            <div className="today-user"><span>{platformUser?.displayName ?? 'LOCAL RUNNER'}</span><i /></div>
+            <div className="today-user"><span>{platformUser?.displayName ?? (platformMode === 'local' ? 'LOCAL RUNNER' : persistenceStatus === 'signed-out' ? 'SIGNED OUT' : 'IDENTITY UNAVAILABLE')}</span><i /></div>
           </header>
+          {(platformNotice || persistenceStatus !== 'ready') && (
+            <div className={`platform-status is-${persistenceStatus}`}>
+              {platformNotice ?? (persistenceStatus === 'signed-out' ? 'SIGN IN TO SAVE RUNS' : 'PROFILE SYNC UNAVAILABLE')}
+            </div>
+          )}
 
           <div className="today-copy">
             <div className="eyebrow">TODAY // {formatRunDate(dailyConfig.date)} // SEED {dailyConfig.seed.slice(-4).toUpperCase()}</div>
@@ -2664,7 +2723,7 @@ function App() {
             <div className="community-command-row"><code>!curse cats</code><b>{communityResults?.votes.curse.cats ?? '—'} VOTES</b><em>CATS</em></div>
             <div className="community-command-row"><code>!trap drama</code><b>{communityResults?.votes.trap.drama ?? '—'} VOTES</b><em>DRAMA</em></div>
             <div className="community-command-row"><code>!mutate alien</code><b>{communityResults?.votes.mutate.alien ?? '—'} VOTES</b><em>ALIEN</em></div>
-            <small>{communityStatus === 'ready' ? `${communityResults?.votes.uniqueVoters ?? 0} COMMUNITY VOICES // WHITELISTED COMMANDS ONLY` : communityStatus === 'loading' ? 'COUNTING YESTERDAY\'S COMMANDS' : 'LOCAL COMMUNITY DATA UNAVAILABLE'}</small>
+            <small>{communityStatus === 'ready' ? `${communityResults?.votes.uniqueVoters ?? 0} COMMUNITY VOICES // WHITELISTED COMMANDS ONLY` : communityStatus === 'loading' ? 'COUNTING YESTERDAY\'S COMMANDS' : 'COMMUNITY RESULTS UNAVAILABLE'}</small>
           </div>
         </section>
       )}
@@ -2680,7 +2739,7 @@ function App() {
             <h1>Yesterday's comments became today's danger.</h1>
             <p className="community-rules">
               <span>Duplicate supported commands count once.</span>
-              <span>Each person’s latest vote per category is used.</span>
+              <span>Each person's first supported command of the day is used.</span>
               <span>Tomorrow the community shapes a new run.</span>
             </p>
           </div>
@@ -2694,7 +2753,7 @@ function App() {
           <aside className="tomorrow-preview">
             <div className="eyebrow">TODAY'S RESULT // {communityResults ? formatRunDate(communityResults.tomorrow.date) : 'CALCULATING'}</div>
             <h2>Cats<br />Drama<br />Alien</h2>
-            <p>{communityStatus === 'ready' ? `${communityResults?.votes.total ?? 0} accepted commands from ${communityResults?.votes.uniqueVoters ?? 0} community voices.` : communityStatus === 'loading' ? 'Counting the latest valid command in each category.' : 'The local runner remains playable; community results will return when the adapter responds.'}</p>
+            <p>{communityStatus === 'ready' ? `${communityResults?.votes.total ?? 0} accepted commands from ${communityResults?.votes.uniqueVoters ?? 0} community voices.` : communityStatus === 'loading' ? 'Counting the latest valid command in each category.' : 'The run remains playable; live community results are unavailable.'}</p>
             <div className="blessing-line">BLESSING <span>WHOLESOME // RARE HALO</span></div>
             <div className="seed-line">DAILY SEED <span>{communityResults?.tomorrow.seed.slice(-8).toUpperCase() ?? 'PENDING'}</span></div>
             <button type="button" className="primary-action" onClick={startRun}>PLAY TODAY</button>
@@ -2932,6 +2991,95 @@ function App() {
         </section>
       )}
     </main>
+  )
+}
+
+type AppBootstrapState =
+  | { status: 'loading' }
+  | { status: 'unavailable'; message: string }
+  | ({ status: 'ready' } & Omit<LoadedThreadRunnerProps, 'platform' | 'platformMode'>)
+
+function App() {
+  const runtime = useMemo(() => createRuntimePlatform(), [])
+  const [bootstrap, setBootstrap] = useState<AppBootstrapState>({ status: 'loading' })
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      let dailyConfig: DailyRunConfig
+      try {
+        dailyConfig = await runtime.platform.getTodayRunConfig()
+      } catch {
+        if (active) setBootstrap({
+          status: 'unavailable',
+          message: runtime.mode === 'api'
+            ? 'TODAY\'S RUN IS TEMPORARILY UNAVAILABLE'
+            : 'LOCAL RUN DATA COULD NOT BE LOADED',
+        })
+        return
+      }
+
+      const [communityResult, userResult, profileResult, leaderboardResult] = await Promise.allSettled([
+        runtime.platform.getCommunityResults(previousUtcDate(dailyConfig.date)),
+        runtime.platform.getCurrentUser(),
+        runtime.platform.loadProfile(),
+        runtime.platform.getLeaderboard(10),
+      ])
+      if (!active) return
+
+      const user = userResult.status === 'fulfilled' ? userResult.value : null
+      const initialProfile = profileResult.status === 'fulfilled'
+        ? profileResult.value
+        : createDefaultProfile()
+      const profileAuthRejected = profileResult.status === 'rejected' && isUnauthorized(profileResult.reason)
+      const initialPersistenceStatus: PersistenceStatus = profileResult.status === 'fulfilled'
+        ? 'ready'
+        : runtime.mode === 'api' && profileAuthRejected
+          ? 'signed-out'
+          : 'unavailable'
+      const notices = [
+        leaderboardResult.status === 'rejected' ? 'LEADERBOARD UNAVAILABLE' : null,
+        userResult.status === 'rejected' && !isUnauthorized(userResult.reason) ? 'IDENTITY UNAVAILABLE' : null,
+        initialPersistenceStatus === 'signed-out'
+          ? 'SIGN IN TO SAVE RUNS'
+          : initialPersistenceStatus === 'unavailable'
+            ? 'PROFILE SYNC UNAVAILABLE'
+            : null,
+      ].filter((value): value is string => Boolean(value))
+
+      setBootstrap({
+        status: 'ready',
+        dailyConfig,
+        initialProfile,
+        initialUser: user,
+        initialCommunityResults: communityResult.status === 'fulfilled' ? communityResult.value : null,
+        initialCommunityStatus: communityResult.status === 'fulfilled' ? 'ready' : 'unavailable',
+        initialLeaderboard: leaderboardResult.status === 'fulfilled' ? leaderboardResult.value : [],
+        initialPersistenceStatus,
+        initialPlatformNotice: notices.join(' // ') || null,
+      })
+    }
+    void load()
+    return () => { active = false }
+  }, [runtime])
+
+  if (bootstrap.status !== 'ready') {
+    return (
+      <main className="platform-gate" data-testid={`platform-${bootstrap.status}`}>
+        <span className="brand-mark">TR</span>
+        <div className="eyebrow">THREADRUNNER // DEVVIT WEB</div>
+        <strong>{bootstrap.status === 'loading' ? 'LOADING TODAY\'S THREAD' : bootstrap.message}</strong>
+        <small>{bootstrap.status === 'loading' ? 'Connecting to the daily run.' : 'Try again when the thread reconnects.'}</small>
+      </main>
+    )
+  }
+
+  return (
+    <LoadedThreadRunner
+      platform={runtime.platform}
+      platformMode={runtime.mode}
+      {...bootstrap}
+    />
   )
 }
 

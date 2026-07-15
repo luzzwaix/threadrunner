@@ -12,7 +12,8 @@ export const voteKeys = {
   history: (utcDay: string) => `${PREFIX}:run:history:${utcDay}`,
   profile: (userId: string) => `${PREFIX}:profile:${userId}`,
   leaderboard: `${PREFIX}:leaderboard`,
-  runId: (runId: string) => `${PREFIX}:run:${runId}`,
+  runId: (userId: string, runId: string) =>
+    `${PREFIX}:run:${encodeURIComponent(userId)}:${encodeURIComponent(runId)}`,
 } as const
 
 export interface StoredDailyRunConfig {
@@ -42,11 +43,16 @@ export async function saveProfile(redis: Pick<VoteRedisLike, 'set'>, userId: str
   await redis.set(voteKeys.profile(userId), JSON.stringify(profile))
 }
 
+export function clampLeaderboardLimit(limit: number, fallback = 20): number {
+  if (!Number.isFinite(limit) || limit <= 0) return fallback
+  return Math.min(LEADERBOARD_LIMIT, Math.max(1, Math.trunc(limit)))
+}
+
 export async function getLeaderboard(redis: Pick<VoteRedisLike, 'get'>, limit: number = 20): Promise<LeaderboardEntry[]> {
   const raw = await redis.get(voteKeys.leaderboard)
   if (!raw) return []
   const entries = JSON.parse(raw) as LeaderboardEntry[]
-  return entries.slice(0, limit)
+  return entries.slice(0, clampLeaderboardLimit(limit))
 }
 
 /** Thrown when a route requires a Devvit identity that request context does not have. */
@@ -78,7 +84,7 @@ export async function loadOwnedProfile(
   userId: string,
 ): Promise<ThreadRunnerProfileV1> {
   const stored = await getProfile(redis, userId)
-  return stored ?? createDefaultProfile()
+  return stored ? migrateProfile(stored) : createDefaultProfile()
 }
 
 /**
@@ -97,7 +103,7 @@ export async function saveOwnedProfile(
   return migrated
 }
 
-const LEADERBOARD_LIMIT = 100
+export const LEADERBOARD_LIMIT = 100
 
 export type SubmitRunResult =
   | { status: 'submitted'; leaderboard: LeaderboardEntry[] }
@@ -119,7 +125,7 @@ export async function submitRunAtomically(
   entry: LeaderboardEntry,
   maxAttempts = 5,
 ): Promise<SubmitRunResult> {
-  const runKey = voteKeys.runId(entry.id)
+  const runKey = voteKeys.runId(entry.userId, entry.id)
   const leaderboardKey = voteKeys.leaderboard
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -253,7 +259,19 @@ export async function getCurrentDailyRunConfig(
 ): Promise<StoredDailyRunConfig | null> {
   const raw = await redis.get(voteKeys.currentConfig)
   if (!raw) return null
-  const parsed = JSON.parse(raw) as StoredDailyRunConfig
+  return normalizeStoredDailyRunConfig(JSON.parse(raw) as StoredDailyRunConfig)
+}
+
+export async function getArchivedDailyRunConfig(
+  redis: Pick<VoteRedisLike, 'get'>,
+  utcDay: string,
+): Promise<StoredDailyRunConfig | null> {
+  const raw = await redis.get(voteKeys.history(utcDay))
+  if (!raw) return null
+  return normalizeStoredDailyRunConfig(JSON.parse(raw) as StoredDailyRunConfig)
+}
+
+function normalizeStoredDailyRunConfig(parsed: StoredDailyRunConfig): StoredDailyRunConfig {
   if (
     !parsed.postId ||
     !parsed.date ||
@@ -264,7 +282,6 @@ export async function getCurrentDailyRunConfig(
   ) {
     throw new Error('Stored DailyRunConfig is invalid')
   }
-  // Configs written before activeTheme existed default to the fallback theme.
   if (!parsed.activeTheme || !THEME_KEYS.includes(parsed.activeTheme)) {
     parsed.activeTheme = DEFAULT_THEME
   }
