@@ -299,8 +299,19 @@ export function migrateProfile(input: unknown, options: MigrationOptions = {}): 
   }
 }
 
+/**
+ * Reads localStorage via `globalThis` (not the DOM-typed `window` global) so
+ * this file has no compile-time dependency on DOM lib types. That lets the
+ * server TypeScript project include this file without pulling in browser
+ * globals it can never actually use — the runtime behavior is identical.
+ */
 function browserStorage(): ProfileStorage | null {
-  try { return typeof window === 'undefined' ? null : window.localStorage } catch { return null }
+  try {
+    const globalObject = globalThis as unknown as { localStorage?: ProfileStorage }
+    return typeof globalObject.localStorage === 'undefined' ? null : globalObject.localStorage
+  } catch {
+    return null
+  }
 }
 
 export function loadProfile(storage: ProfileStorage | null = browserStorage()): ThreadRunnerProfileV1 {
